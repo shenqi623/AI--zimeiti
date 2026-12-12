@@ -1,0 +1,64 @@
+account_alias: deve
+content_root: ./content
+browser_data_dir: ./browser_data
+state_dir: ./state
+logs_dir: ./logs
+screenshots_dir: ./screenshots
+reports_dir: ./reports
+
+# 标题字数上限（官方未公开，保守值）
+title_max_chars: 20
+# 正文+话题总字数上限
+body_max_chars: 1000
+# 图片数量上限
+images_max_count: 30
+# 单张图片最大字节数（20MB）
+image_max_bytes: 20971520
+# 期望图片尺寸
+image_size:
+  width: 1080
+  height: 1440
+
+# 定时发布：最早 = 当前 + schedule_min_ahead_minutes + schedule_safety_minutes
+schedule_min_ahead_minutes: 120
+schedule_safety_minutes: 5
+schedule_max_ahead_days: 14
+# 相邻篇目默认间隔（分钟）
+schedule_interval_minutes: 88
+# 默认日程（北京时间，配合 --use-default-slots）
+default_slots:
+  - "09:00"
+  - "10:28"
+  - "11:56"
+  - "13:24"
+  - "14:52"
+
+# 人工验证超时（秒）
+human_verify_timeout_seconds: 300
+# 作品管理页核对等待（秒）
+verify_wait_seconds: 300
+# 篇与篇之间停顿（秒，闭区间随机）
+post_pause_seconds:
+  min: 20
+  max: 60
+
+# 作品管理页期望状态文案
+expect_status: 定时发布
+
+timezone: Asia/Shanghai
+headless: false
+# 使用本机已安装的 Google Chrome（无需 playwright install chromium）
+browser_channel: chrome
+# 可选，留空则自动探测；也可写绝对路径
+browser_executable_path: ""
+# 默认不走系统代理：清 HTTP(S)_PROXY 等环境变量，Chrome 加 --no-proxy-server
+no_proxy: true
+
+# 作品定时上线后自动发一条评论
+auto_comment:
+  enabled: true
+  text: "我每日给大家分享热点信息，大家帮忙点点关注吧。喜欢这篇文章的朋友请点赞和转发，这对于作者是很大的鼓励和帮助！"
+  # 相对 scheduled_at 的延迟（分钟）
+  delay_minutes_after_publish: 10
+  # Windows 注册一次性计划任务到点执行
+  register_os_task: true

@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "platform": "xiaohongshu",
+  "account_alias": "deve",
+  "content_date": "2026-12-12",
+  "post_id": "p1",
+  "title_file": "title.txt",
+  "body_file": "body.txt",
+  "tags": [
+    "圣诞穿搭",
+    "圣诞毛衣",
+    "圣诞毛衣日",
+    "丑毛衣",
+    "圣诞节穿搭",
+    "冬季穿搭",
+    "通勤穿搭",
+    "闺蜜聚会穿搭",
+    "男生穿搭"
+  ],
+  "tags_position": "last_line_of_body",
+  "images": [
+    "01.png",
+    "02.png",
+    "03.png",
+    "04.png",
+    "05.png",
+    "06.png",
+    "07.png"
+  ],
+  "image_size": {
+    "width": 1242,
+    "height": 1660
+  },
+  "scheduled_at": "2026-12-12T10:22:00+08:00",
+  "timezone": "Asia/Shanghai",
+  "ai_declaration": {
+    "enabled": true,
+    "ui_label": "笔记含AI合成内容"
+  },
+  "original_declaration": {
+    "enabled": true,
+    "ui_label": "原创声明"
+  },
+  "linking": {
+    "pick_topics_from_popup": false,
+    "link_activity": false,
+    "link_product": false,
+    "link_location": false,
+    "link_collection": false
+  },
+  "exclude_filenames": [
+    "contact.png"
+  ],
+  "publish": {
+    "mode": "schedule",
+    "require_human_confirm": true
+  },
+  "verify": {
+    "open_manager_after_publish": true,
+    "expect_status": "定时发布",
+    "expect_scheduled_at_match": true,
+    "expect_single_entry": true,
+    "screenshot": true
+  }
+}

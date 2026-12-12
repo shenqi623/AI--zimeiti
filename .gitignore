@@ -1,0 +1,50 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Secrets & credentials
+.env
+.env.*
+!.env.example
+*.local.toml
+
+# Browser profiles / login state / runtime
+browser_data/
+.toutiao-data/
+.wechat-mp-data/
+state/
+logs/
+screenshots/
+reports/
+debug/
+.tmp/
+tmp/
+temp_upload/
+_example_extract/
+
+# Nested repo backups (if present)
+.git_backup/
+**/.git_backup/
+.toutiao-git-backup/
+.gzh-git-backup/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.log
+.idea/
+.vscode/
+
+# Local scheduled-task helpers
+**/scripts/comment-*.cmd

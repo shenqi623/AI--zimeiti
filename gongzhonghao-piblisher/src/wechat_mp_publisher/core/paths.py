@@ -1,0 +1,22 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+
+def project_root() -> Path:
+    """仓库根目录：含 pyproject.toml 的目录。"""
+    here = Path(__file__).resolve()
+    for p in [here.parent, *here.parents]:
+        if (p / "pyproject.toml").is_file():
+            return p
+    return Path.cwd()
+
+
+def default_data_dir() -> Path:
+    d = project_root() / ".wechat-mp-data"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def token_cache_path() -> Path:
+    return default_data_dir() / "access_token.json"

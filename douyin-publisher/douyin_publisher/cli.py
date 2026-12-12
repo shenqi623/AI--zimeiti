@@ -1,0 +1,593 @@
+"""命令行入口：login / check / preview / publish / verify。"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from douyin_publisher.browser import launch_browser
+from douyin_publisher.commenter import (
+    NOTE_URL_TMPL,
+    post_comment,
+    register_windows_comment_task,
+    resolve_aweme_id_from_manage,
+    schedule_comment_fields,
+    wait_until,
+)
+from douyin_publisher.config import PROJECT_ROOT, AppConfig, load_config
+from douyin_publisher.content_pack import load_day_packs
+from douyin_publisher.proxy_env import disable_system_proxy_env
+from douyin_publisher.publisher import pause_between_posts, publish_one
+from douyin_publisher.report import (
+    PostResult,
+    build_preview_table,
+    create_run_logger,
+    save_preview_report,
+    save_result_report,
+)
+from douyin_publisher.schedule import (
+    TZ_SHANGHAI,
+    apply_schedules,
+    compute_schedules,
+    ensure_tz,
+    format_scheduled_at,
+    make_confirm_token,
+    now_shanghai,
+    to_iso_shanghai,
+    validate_schedule_window,
+    verify_confirm_token,
+)
+from douyin_publisher.session import LoginRequiredError, check_login, ensure_logged_in, login_interactive
+from douyin_publisher.state import BatchState, PostState, load_state, save_state
+from douyin_publisher.verifier import title_already_scheduled, verify_one
+
+EXIT_OK = 0
+EXIT_VALIDATION = 1
+EXIT_LOGIN = 2
+EXIT_PUBLISH = 3
+EXIT_CANCEL = 4
+
+
+def _parse_posts(value: str | None) -> list[str] | None:
+    if not value:
+        return None
+    return [p.strip() for p in value.split(",") if p.strip()]
+
+
+def _parse_ready_at(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    text = value.strip()
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S"):
+        try:
+            dt = datetime.strptime(text, fmt)
+            return dt.replace(tzinfo=TZ_SHANGHAI)
+        except ValueError:
+            continue
+    return datetime.fromisoformat(text).astimezone(TZ_SHANGHAI)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="douyin_publisher", description="抖音图文自动发布工具")
+    parser.add_argument("--config", type=str, default=None, help="配置文件路径")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_login = sub.add_parser("login", help="打开浏览器扫码登录")
+    p_login.add_argument("--account", default=None)
+
+    p_check = sub.add_parser("check", help="检查登录状态")
+    p_check.add_argument("--account", default=None)
+
+    for name in ("preview", "publish", "verify"):
+        p = sub.add_parser(name, help={
+            "preview": "校验并输出排期预览",
+            "publish": "确认后批量定时发布",
+            "verify": "核对作品管理页",
+        }[name])
+        p.add_argument("--date", required=True, help="内容日期 YYYY-MM-DD")
+        p.add_argument("--account", default=None)
+        p.add_argument("--content-root", default=None)
+        p.add_argument("--posts", default=None, help="仅处理指定篇目，如 p1,p3")
+        if name in {"preview", "publish"}:
+            p.add_argument("--ready-at", default=None, help='内容就绪时间 "YYYY-MM-DD HH:MM"')
+            p.add_argument("--use-default-slots", action="store_true")
+        if name == "publish":
+            p.add_argument("--confirm-token", default=None)
+            p.add_argument("--dry-run", action="store_true")
+            p.add_argument("--continue-on-error", action="store_true")
+            p.add_argument("--yes", action="store_true", help="等同于交互输入「确认」（慎用）")
+
+    p_comment = sub.add_parser("comment", help="到点后为已发布作品自动发评论")
+    p_comment.add_argument("--date", required=True, help="内容日期 YYYY-MM-DD")
+    p_comment.add_argument("--account", default=None)
+    p_comment.add_argument("--posts", default=None, help="仅处理指定篇目，如 p1,p3")
+    p_comment.add_argument(
+        "--force",
+        action="store_true",
+        help="忽略 comment_at，立即尝试发评论",
+    )
+    p_comment.add_argument(
+        "--wait",
+        action="store_true",
+        help="若未到点则等待到 comment_at 再发",
+    )
+
+    return parser
+
+
+async def _plan_auto_comment(session, st: PostState, pack, cfg: AppConfig) -> None:
+    """提交成功后：写入评论计划、解析作品 ID、注册 Windows 计划任务。"""
+    if pack.scheduled_at is None:
+        return
+    schedule_comment_fields(st, pack.scheduled_at, cfg)
+    if not cfg.auto_comment_enabled:
+        print(f"{pack.post_id}: 自动评论已关闭")
+        return
+
+    if not st.content_id:
+        try:
+            aweme_id = await resolve_aweme_id_from_manage(session, pack.title)
+            if aweme_id:
+                st.content_id = aweme_id
+                st.note_url = NOTE_URL_TMPL.format(aweme_id=aweme_id)
+                print(f"{pack.post_id}: 已解析作品 ID {aweme_id}")
+            else:
+                print(f"{pack.post_id}: 暂未解析到作品 ID，到点评论时会再试")
+        except Exception as exc:  # noqa: BLE001
+            print(f"{pack.post_id}: 解析作品 ID 失败: {exc}")
+
+    if st.comment_at:
+        print(f"{pack.post_id}: 计划评论时间 {st.comment_at}")
+        print(f"  手动执行: python -m douyin_publisher comment --date {pack.content_date} --posts {pack.post_id}")
+
+    if cfg.auto_comment_register_os_task and st.comment_at:
+        ok, msg = register_windows_comment_task(
+            content_date=pack.content_date,
+            post_id=pack.post_id,
+            comment_at=ensure_tz(datetime.fromisoformat(st.comment_at)),
+            project_root=PROJECT_ROOT,
+        )
+        print(f"{pack.post_id}: {msg}")
+        if ok:
+            st.comment_task_name = f"douyin-comment-{pack.content_date}-{pack.post_id}"
+
+
+def _prepare_batch(args: argparse.Namespace, cfg: AppConfig):
+    if args.content_root:
+        cfg.content_root = Path(args.content_root).resolve()
+    account = args.account or cfg.account_alias
+    posts = _parse_posts(getattr(args, "posts", None))
+    packs = load_day_packs(cfg.content_root, args.date, cfg, posts=posts)
+    ready_at = _parse_ready_at(getattr(args, "ready_at", None))
+    use_default = bool(getattr(args, "use_default_slots", False))
+    schedules = compute_schedules(
+        packs, cfg, ready_at=ready_at, use_default_slots=use_default
+    )
+    apply_schedules(packs, schedules)
+    return account, packs, schedules
+
+
+def cmd_preview(args: argparse.Namespace, cfg: AppConfig) -> int:
+    account, packs, schedules = _prepare_batch(args, cfg)
+    table = build_preview_table(args.date, packs, schedules)
+    print(table)
+    path = save_preview_report(cfg.reports_dir, args.date, packs, schedules)
+    print(f"\n预览已保存: {path}")
+
+    has_error = any(not p.ok for p in packs)
+    has_sched_error = any(
+        any("早于" in w or "晚于" in w for w in s.warnings) for s in schedules
+    )
+    # 将排期窗口失败也记入校验失败
+    for pack, sched in zip(packs, schedules, strict=True):
+        ok, msg = validate_schedule_window(sched.scheduled_at, cfg)
+        if not ok:
+            print(f"[排期错误] {pack.post_id}: {msg}")
+            has_sched_error = True
+
+    token = make_confirm_token(packs, schedules)
+    print(f"\n非交互发布可用: python -m douyin_publisher publish --date {args.date} --confirm-token {token}")
+    return EXIT_VALIDATION if (has_error or has_sched_error) else EXIT_OK
+
+
+async def _async_login(cfg: AppConfig, account: str) -> int:
+    async with launch_browser(cfg, account) as session:
+        ok = await login_interactive(session)
+        return EXIT_OK if ok else EXIT_LOGIN
+
+
+async def _async_check(cfg: AppConfig, account: str) -> int:
+    async with launch_browser(cfg, account) as session:
+        ok = await check_login(session)
+        if ok:
+            print(f"账号 {account}: 已登录")
+            return EXIT_OK
+        print(f"账号 {account}: 未登录或已失效")
+        return EXIT_LOGIN
+
+
+async def _async_publish(args: argparse.Namespace, cfg: AppConfig) -> int:
+    account, packs, schedules = _prepare_batch(args, cfg)
+    table = build_preview_table(args.date, packs, schedules)
+    print(table)
+    save_preview_report(cfg.reports_dir, args.date, packs, schedules)
+
+    # 校验失败整批不提交
+    if any(not p.ok for p in packs):
+        print("存在校验失败的篇目，整批不提交。请先修复后重试。")
+        return EXIT_VALIDATION
+
+    sched_fail = False
+    for pack, sched in zip(packs, schedules, strict=True):
+        ok, msg = validate_schedule_window(sched.scheduled_at, cfg)
+        if not ok:
+            print(f"[排期错误] {pack.post_id}: {msg}")
+            sched_fail = True
+    if sched_fail:
+        print("排期不满足平台时间窗口，不自动改时间，已停止。")
+        return EXIT_VALIDATION
+
+    token = make_confirm_token(packs, schedules)
+    dry_run = bool(args.dry_run)
+
+    if not dry_run:
+        if args.confirm_token:
+            if not verify_confirm_token(args.confirm_token, packs, schedules):
+                print("confirm-token 无效（内容或排期已变化）。请重新 preview。")
+                return EXIT_CANCEL
+        elif args.yes:
+            print("已通过 --yes 确认。")
+        else:
+            print(f"\nconfirm-token: {token}")
+            answer = input('请输入「确认」以继续提交（其他输入取消）: ').strip()
+            if answer != "确认":
+                print("已取消。")
+                return EXIT_CANCEL
+
+    batch = load_state(cfg.state_dir, args.date)
+    batch.account_alias = account
+    batch.confirm_token = token
+    for pack, sched in zip(packs, schedules, strict=True):
+        st = batch.get(pack.post_id) or PostState(post_id=pack.post_id)
+        st.title = pack.title
+        st.scheduled_at = to_iso_shanghai(sched.scheduled_at)
+        if st.status not in {"submitted", "verified"}:
+            st.status = "pending"
+        batch.upsert(st)
+    save_state(cfg.state_dir, batch)
+
+    logger = create_run_logger(cfg.logs_dir, args.date)
+    results: list[PostResult] = []
+    exit_code = EXIT_OK
+
+    try:
+        async with launch_browser(cfg, account) as session:
+            await ensure_logged_in(session, cfg)
+
+            for idx, (pack, sched) in enumerate(zip(packs, schedules, strict=True)):
+                st = batch.get(pack.post_id) or PostState(post_id=pack.post_id, title=pack.title)
+                result = PostResult(
+                    post_id=pack.post_id,
+                    title=pack.title,
+                    scheduled_at=format_scheduled_at(sched.scheduled_at),
+                    validation="通过",
+                    warnings=[c.message for c in pack.warnings] + sched.warnings,
+                )
+
+                if batch.should_skip(pack.post_id):
+                    print(f"跳过已提交篇目: {pack.post_id}")
+                    result.submit_result = f"跳过({st.status})"
+                    result.verify_result = st.status
+                    results.append(result)
+                    continue
+
+                print(f"\n=== 处理 {pack.post_id}: {pack.title} ===")
+                # 重试前检查是否已存在
+                if st.retries > 0 or st.status == "needs_manual_check":
+                    already = await title_already_scheduled(
+                        session, pack.title, pack.verify.get("expect_status") or cfg.expect_status
+                    )
+                    if already:
+                        print(f"{pack.post_id} 作品管理页已有定时记录，跳过提交。")
+                        st.status = "submitted"
+                        batch.upsert(st)
+                        save_state(cfg.state_dir, batch)
+                        result.submit_result = "已存在，跳过"
+                        v = await verify_one(session, pack, cfg, cfg.screenshots_dir)
+                        result.verify_result = v.message
+                        result.entry_count = v.entry_count
+                        result.status_text = v.status_text
+                        result.screenshot = str(v.screenshot) if v.screenshot else None
+                        results.append(result)
+                        continue
+
+                outcome = await publish_one(
+                    session,
+                    pack,
+                    cfg,
+                    logger,
+                    dry_run=dry_run,
+                    screenshots_dir=cfg.screenshots_dir,
+                )
+                result.submit_result = outcome.message or outcome.status
+                if outcome.screenshot:
+                    result.screenshot = str(outcome.screenshot)
+                    st.screenshot_path = str(outcome.screenshot)
+
+                if outcome.status == "filled":
+                    st.status = "filled"
+                    result.submit_result = "dry-run 已填写"
+                elif outcome.ok and outcome.status == "submitted":
+                    st.status = "submitted"
+                    st.submitted_at = datetime.now().isoformat(timespec="seconds")
+                    # 核对
+                    if pack.verify.get("open_manager_after_publish", True) and not dry_run:
+                        v = await verify_one(session, pack, cfg, cfg.screenshots_dir)
+                        result.verify_result = v.message
+                        result.entry_count = v.entry_count
+                        result.status_text = v.status_text
+                        result.matched_time = v.time_matched
+                        if v.screenshot:
+                            result.screenshot = str(v.screenshot)
+                            st.screenshot_path = str(v.screenshot)
+                        if v.duplicate:
+                            result.needs_manual = True
+                            result.errors.append(v.message)
+                            exit_code = EXIT_PUBLISH
+                        elif v.status == "verified":
+                            st.status = "verified"
+                            st.verified_at = datetime.now().isoformat(timespec="seconds")
+                        elif v.status == "needs_manual_check":
+                            st.status = "needs_manual_check"
+                            result.needs_manual = True
+                        else:
+                            st.status = "failed"
+                            result.errors.append(v.message)
+                            exit_code = EXIT_PUBLISH
+                    # 无论核对是否完美，只要已提交就安排评论任务
+                    await _plan_auto_comment(session, st, pack, cfg)
+                else:
+                    st.status = outcome.status  # type: ignore[assignment]
+                    st.error = outcome.message
+                    st.retries += 1
+                    result.errors.append(outcome.message)
+                    if outcome.status == "needs_manual_check":
+                        result.needs_manual = True
+                    else:
+                        exit_code = EXIT_PUBLISH
+                        # 单次重试：先查管理页再决定
+                        if st.retries <= 1 and not dry_run:
+                            already = await title_already_scheduled(
+                                session, pack.title, cfg.expect_status
+                            )
+                            if already:
+                                st.status = "submitted"
+                                result.submit_result = "失败后核对发现已提交"
+                            elif args.continue_on_error or st.retries < 1:
+                                pass
+                            else:
+                                batch.upsert(st)
+                                save_state(cfg.state_dir, batch)
+                                results.append(result)
+                                if not args.continue_on_error:
+                                    print(f"{pack.post_id} 失败，停止后续篇目。")
+                                    break
+
+                batch.upsert(st)
+                save_state(cfg.state_dir, batch)
+                results.append(result)
+
+                if (
+                    not outcome.ok
+                    and outcome.status == "failed"
+                    and not args.continue_on_error
+                    and not dry_run
+                ):
+                    print(f"{pack.post_id} 失败，停止后续篇目。可用 --continue-on-error 继续。")
+                    # 标记未处理篇目
+                    for rest in packs[idx + 1 :]:
+                        results.append(
+                            PostResult(
+                                post_id=rest.post_id,
+                                title=rest.title,
+                                scheduled_at=format_scheduled_at(rest.scheduled_at) if rest.scheduled_at else None,
+                                validation="通过",
+                                submit_result="未处理",
+                            )
+                        )
+                    break
+
+                if idx < len(packs) - 1 and not dry_run:
+                    print("篇目间隔停顿中……")
+                    await pause_between_posts(cfg)
+
+    except LoginRequiredError as exc:
+        print(str(exc))
+        return EXIT_LOGIN
+
+    md, js = save_result_report(cfg.reports_dir, args.date, results)
+    print(f"\n结果报告: {md}")
+    print(f"JSON 报告: {js}")
+    print(f"日志: {logger.path}")
+    return exit_code
+
+
+async def _async_verify(args: argparse.Namespace, cfg: AppConfig) -> int:
+    account, packs, schedules = _prepare_batch(args, cfg)
+    apply_schedules(packs, schedules)
+    batch = load_state(cfg.state_dir, args.date)
+    results: list[PostResult] = []
+    exit_code = EXIT_OK
+
+    try:
+        async with launch_browser(cfg, account) as session:
+            await ensure_logged_in(session, cfg)
+            for pack, sched in zip(packs, schedules, strict=True):
+                print(f"核对 {pack.post_id}: {pack.title}")
+                v = await verify_one(session, pack, cfg, cfg.screenshots_dir)
+                st = batch.get(pack.post_id) or PostState(post_id=pack.post_id, title=pack.title)
+                st.scheduled_at = to_iso_shanghai(sched.scheduled_at)
+                if v.status == "verified":
+                    st.status = "verified"
+                    st.verified_at = datetime.now().isoformat(timespec="seconds")
+                elif v.status == "needs_manual_check":
+                    st.status = "needs_manual_check"
+                else:
+                    st.status = "failed"
+                    exit_code = EXIT_PUBLISH
+                if v.screenshot:
+                    st.screenshot_path = str(v.screenshot)
+                st.verify_detail = {
+                    "entry_count": v.entry_count,
+                    "status_text": v.status_text,
+                    "time_matched": v.time_matched,
+                    "message": v.message,
+                }
+                batch.upsert(st)
+                save_state(cfg.state_dir, batch)
+                results.append(
+                    PostResult(
+                        post_id=pack.post_id,
+                        title=pack.title,
+                        scheduled_at=format_scheduled_at(sched.scheduled_at),
+                        validation="通过" if pack.ok else "失败",
+                        submit_result=st.status,
+                        verify_result=v.message,
+                        entry_count=v.entry_count,
+                        status_text=v.status_text,
+                        matched_time=v.time_matched,
+                        screenshot=str(v.screenshot) if v.screenshot else None,
+                        needs_manual=v.status == "needs_manual_check",
+                        errors=[] if v.ok else [v.message],
+                    )
+                )
+                if v.duplicate:
+                    exit_code = EXIT_PUBLISH
+    except LoginRequiredError as exc:
+        print(str(exc))
+        return EXIT_LOGIN
+
+    md, js = save_result_report(cfg.reports_dir, args.date, results)
+    print(f"结果报告: {md}\n{js}")
+    return exit_code
+
+
+async def _async_comment(args: argparse.Namespace, cfg: AppConfig) -> int:
+    account = args.account or cfg.account_alias
+    batch = load_state(cfg.state_dir, args.date)
+    batch.account_alias = account
+    wanted = _parse_posts(args.posts)
+    post_ids = wanted or sorted(batch.posts.keys())
+    if not post_ids:
+        # 无状态文件时，从内容包建空计划
+        try:
+            _, packs, schedules = _prepare_batch(args, cfg)
+        except FileNotFoundError as exc:
+            print(str(exc))
+            return EXIT_VALIDATION
+        for pack, sched in zip(packs, schedules, strict=True):
+            st = PostState(post_id=pack.post_id, title=pack.title)
+            st.scheduled_at = to_iso_shanghai(sched.scheduled_at)
+            schedule_comment_fields(st, sched.scheduled_at, cfg)
+            batch.upsert(st)
+        save_state(cfg.state_dir, batch)
+        post_ids = [p.post_id for p in packs]
+
+    if not cfg.auto_comment_enabled and not args.force:
+        print("auto_comment.enabled=false，已跳过。可用 --force 仍尝试发送。")
+        return EXIT_OK
+
+    logger = create_run_logger(cfg.logs_dir, args.date)
+    exit_code = EXIT_OK
+
+    try:
+        async with launch_browser(cfg, account) as session:
+            await ensure_logged_in(session, cfg)
+            for post_id in post_ids:
+                st = batch.get(post_id)
+                if not st:
+                    print(f"状态中无 {post_id}，跳过")
+                    continue
+                if st.comment_status == "posted" and not args.force:
+                    print(f"{post_id}: 已评论，跳过")
+                    continue
+
+                text = st.comment_text or cfg.auto_comment_text
+                if st.comment_at and not args.force:
+                    due = ensure_tz(datetime.fromisoformat(st.comment_at))
+                    if now_shanghai() < due:
+                        if args.wait:
+                            print(f"{post_id}: 等待至 {st.comment_at} …")
+                            await wait_until(due)
+                        else:
+                            print(f"{post_id}: 未到评论时间 {st.comment_at}（可用 --wait / --force）")
+                            continue
+
+                if not st.content_id:
+                    print(f"{post_id}: 解析作品 ID…")
+                    aweme_id = await resolve_aweme_id_from_manage(session, st.title)
+                    if not aweme_id:
+                        st.comment_status = "failed"
+                        st.comment_error = "无法解析作品 ID"
+                        batch.upsert(st)
+                        save_state(cfg.state_dir, batch)
+                        print(f"{post_id}: 无法解析作品 ID")
+                        exit_code = EXIT_PUBLISH
+                        continue
+                    st.content_id = aweme_id
+                    st.note_url = NOTE_URL_TMPL.format(aweme_id=aweme_id)
+
+                print(f"{post_id}: 发送评论 → {st.content_id}")
+                outcome = await post_comment(
+                    session,
+                    aweme_id=st.content_id,
+                    text=text,
+                    logger=logger,
+                    post_id=post_id,
+                )
+                if outcome.ok:
+                    st.comment_status = "posted"
+                    st.commented_at = datetime.now().isoformat(timespec="seconds")
+                    st.comment_error = None
+                    print(f"{post_id}: {outcome.message}")
+                else:
+                    st.comment_status = "failed"
+                    st.comment_error = outcome.message
+                    print(f"{post_id}: 评论失败 — {outcome.message}")
+                    exit_code = EXIT_PUBLISH
+                batch.upsert(st)
+                save_state(cfg.state_dir, batch)
+    except LoginRequiredError as exc:
+        print(str(exc))
+        return EXIT_LOGIN
+
+    print(f"日志: {logger.path}")
+    return exit_code
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    cfg = load_config(args.config)
+    if cfg.no_proxy:
+        disable_system_proxy_env()
+    account = getattr(args, "account", None) or cfg.account_alias
+
+    if args.command == "login":
+        return asyncio.run(_async_login(cfg, account))
+    if args.command == "check":
+        return asyncio.run(_async_check(cfg, account))
+    if args.command == "preview":
+        return cmd_preview(args, cfg)
+    if args.command == "publish":
+        return asyncio.run(_async_publish(args, cfg))
+    if args.command == "verify":
+        return asyncio.run(_async_verify(args, cfg))
+    if args.command == "comment":
+        return asyncio.run(_async_comment(args, cfg))
+
+    parser.print_help()
+    return EXIT_VALIDATION

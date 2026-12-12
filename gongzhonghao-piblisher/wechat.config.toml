@@ -1,0 +1,32 @@
+# 微信公众号草稿默认配置（密钥请放 .env，不要写在这里）
+
+author = ""
+digest = ""
+
+# 留言
+need_open_comment = true
+only_fans_can_comment = false
+
+content_format = "markdown"
+content_names = ["文章稿.md", "article.md", "content.md", "正文.md", "正文.txt", "index.md"]
+# 公众号优先横版封面；方版作兜底
+cover_names = [
+  "横版封面.jpg",
+  "横版封面.jpeg",
+  "横版封面.png",
+  "封面横版.jpg",
+  "封面横版.jpeg",
+  "封面横版.png",
+  "cover.jpg",
+  "cover.jpeg",
+  "cover.png",
+  "cover.webp",
+  "封面.jpg",
+  "封面.png",
+  "方版封面.jpg",
+  "方版封面.jpeg",
+  "方版封面.png",
+  "封面方版.jpg",
+  "封面方版.jpeg",
+  "封面方版.png",
+]

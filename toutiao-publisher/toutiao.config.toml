@@ -1,0 +1,70 @@
+# ============================================================
+# 今日头条 + 百家号 发布配置
+# 登录态目录：.toutiao-data/chrome-profile/（勿提交 git）
+# ============================================================
+
+# ---------- 展示封面（头条）----------
+# auto = 按文件夹内封面数量自动选择：
+#   0 张 → 无图；1～2 张 → 单图；≥3 张 → 三图
+# 也可强制写死：单图 / 三图 / 无图
+cover_mode = "auto"
+
+# ---------- 投放广告（头条）----------
+# true=投放广告收益  false=不投放广告
+ad = true
+
+# ---------- 声明原创（头条）----------
+# 「头条首发」：true=勾选，false=不勾选（长文/微头条相同）
+# 若勾选，发百家号前建议满 first_publish_wait_hours
+toutiao_first = true
+
+# ---------- 同时发布至微头条（头条）----------
+# 强烈建议 false：平台自动同步的微头条质量很差（常像几张截图）
+# 长文发布后，再单独发一条认真写的微头条去导流
+sync_weitoutiao = true
+
+# ---------- 作品声明（头条，可多选）----------
+#   - 取材网络
+#   - 引用站内
+#   - 个人观点，仅供参考
+#   - 引用AI
+#   - 虚构演绎，故事纯属虚构
+#   - 投资观念，仅供参考
+#   - 健康医疗分享，仅供参考
+work_claims = ["个人观点，仅供参考"]
+
+# ---------- 运行行为 ----------
+keep_open = false
+# 浏览器代理：direct=强制不走代理（本机出口 IP）；system=跟随系统；或 http://127.0.0.1:7890
+browser_proxy = "direct"
+content_format = "markdown"
+content_names = ["article.md", "content.md", "正文.md", "正文.txt", "index.md"]
+cover_names = ["cover.jpg", "cover.jpeg", "cover.png", "cover.webp", "封面.jpg", "封面.png"]
+
+# ---------- 默认评论（toutiao comment post）----------
+# 未传 --text / --text-file 时：优先读 comment_text_file，否则用 comment_text
+# 改 comment-default.txt 即改默认评论；每次命令都会重新读取
+comment_text = "我每日给大家分享热点信息，大家帮忙点点关注吧。喜欢这篇文章的朋友请点赞和转发，这对于作者是很大的鼓励和帮助！"
+comment_text_file = "comment-default.txt"
+# 正式发布成功后延时自动评论（draft 不触发）
+comment_after_publish = true
+comment_after_publish_minutes = 7
+
+# ============================================================
+# 百家号（官方 API）
+# 后台：开发 → 基本配置 → 获取 app_id / app_token
+# 注意：部分新号可能已关闭开发者入口，以你后台实际为准
+# ============================================================
+[baijiahao]
+app_id = ""
+app_token = ""
+
+# 是否原创：1/0 对应接口 is_original
+is_original = true
+
+# 原文地址模板（接口必填，用于去重）。可用 {slug} = 文章文件夹名
+origin_url_template = "https://example.local/articles/{slug}"
+
+# 相对头条 publish_status.json 中的发布时间，满几小时才允许发百家号
+# 对应头条首发规则：发出后 72 小时内不得在其他平台发布
+first_publish_wait_hours = 72

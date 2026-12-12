@@ -1,0 +1,20 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+.env
+.pytest_cache/
+.mypy_cache/
+*.png
+.DS_Store
+
+# 本机登录态 / 调试截图（含 Cookie，勿提交）
+.toutiao-data/
+
+# 若本地写入了真实 app_token，勿提交；可用 example 作模板
+# toutiao.config.toml 默认可提交（空凭证）；有密钥时请自行取消下一行注释
+# toutiao.config.toml

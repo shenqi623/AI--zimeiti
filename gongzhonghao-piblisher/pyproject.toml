@@ -1,0 +1,31 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "wechat-mp-publisher"
+version = "0.1.0"
+description = "WeChat Official Account draft publisher via official API (direct, no proxy)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "httpx>=0.27",
+  "typer>=0.12",
+  "rich>=13.0",
+  "pydantic>=2.0",
+  "pydantic-settings>=2.0",
+  "markdown>=3.5",
+  "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+wechat-mp = "wechat_mp_publisher.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/wechat_mp_publisher"]
+
+[tool.hatch.build.targets.wheel.sources]
+"src/wechat_mp_publisher" = "wechat_mp_publisher"

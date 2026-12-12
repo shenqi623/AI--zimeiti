@@ -1,0 +1,42 @@
+account_alias: deve
+content_root: ./content
+browser_data_dir: ./browser_data
+state_dir: ./state
+logs_dir: ./logs
+screenshots_dir: ./screenshots
+reports_dir: ./reports
+
+# 定时发布安全余量（分钟），加在平台 60 分钟下限之上
+schedule_margin_minutes: 5
+
+# 篇与篇之间停顿（秒）
+inter_post_delay_min: 20
+inter_post_delay_max: 60
+
+# 人工验证（滑块/验证码）等待超时（秒）
+human_verify_timeout_seconds: 300
+
+# 提交后「审核中」等待超时（秒）
+review_wait_timeout_seconds: 300
+
+# 单步操作超时（毫秒）
+step_timeout_ms: 60000
+
+timezone: Asia/Shanghai
+headless: false
+
+# 强制不走系统代理（Chromium --no-proxy-server，并清除代理环境变量）
+# 若需走代理，改为 true
+use_system_proxy: false
+
+# 发布后对自己笔记自动评论（吸引关注/点赞/转发）
+# 定时笔记在真正「已发布」前无法评论；公开后可再运行：
+#   python -m xhs_publisher comment --date YYYY-MM-DD
+auto_comment:
+  enabled: true
+  only_when_published: true
+  # 定时发布成功后，自动注册 Windows 任务计划：公开时间 + 下面分钟数再评论
+  schedule_os_task: true
+  delay_minutes_after_go_live: 5
+  text: >-
+    我每日给大家分享热点信息，大家帮忙点点关注吧。喜欢这篇文章的朋友请点赞和转发，这对于作者是很大的鼓励和帮助！
