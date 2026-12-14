@@ -68,7 +68,7 @@ wechat-mp doctor|inspect|draft
 
 ## 内容与排期（抖音 / 小红书）
 
-按日期组织内容包，默认一天多篇（如 `p1`…`p5`）：
+按日期组织内容包，默认一天多篇（如 `p1`…`p5`）。**`content/` 仅本机使用，已加入 `.gitignore`，不同步到 GitHub。**
 
 ```text
 content/YYYY-MM-DD/p1/
