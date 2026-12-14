@@ -160,23 +160,13 @@ def _print_long_info(payload: ArticlePayload, bundle) -> None:
 
 
 def _save_long_markers(bundle, payload: ArticlePayload, result: dict) -> dict:
-    """正式发布后：根目录 publish_status + 长文目录 long_publish。"""
-    candidates = [
-        (result.get("article_url") or "").strip(),
-        (result.get("url") or "").strip(),
-    ]
-    article_url = ""
-    for c in candidates:
-        if is_public_article_url(c):
-            article_url = c
-            break
-
+    """正式发布后：根目录 publish_status + 长文目录 long_publish（只记标题，不抓链）。"""
     record = save_long_publish(
         bundle.directory,
         title=payload.title,
-        url=article_url,
+        url="",
         mode="publish",
-        article_id=extract_article_id(article_url),
+        article_id=None,
     )
     marker = mark_toutiao_published(
         bundle.root_dir,
@@ -185,15 +175,13 @@ def _save_long_markers(bundle, payload: ArticlePayload, result: dict) -> dict:
     )
     result["long_publish"] = str(bundle.directory / LONG_PUBLISH_JSON)
     result["publish_status"] = str(marker)
-    result["article_url"] = record.url or None
-    rprint(f"已写入长文发布记录: {result['long_publish']}")
-    if record.url:
-        rprint(f"长文链接: {record.url}")
-    else:
-        rprint(
-            "[yellow]长文链接为空[/yellow]："
-            f"请执行 toutiao long mark \"{bundle.root_dir}\" --url <文章链接>"
-        )
+    result["article_url"] = None
+    result["title"] = payload.title
+    rprint(f"已写入长文发布记录: {result['long_publish']}（标题，无链接）")
+    rprint(
+        "[dim]发布不抓前台链；延时评论按标题定位。"
+        f"若需绑定微头条再执行：toutiao long mark \"{bundle.root_dir}\" --url <链接>[/dim]"
+    )
     rprint(f"已写入根目录时间标记: {marker}")
     return result
 

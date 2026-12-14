@@ -83,16 +83,19 @@ def _write_runner_script(
     # 用 cmd 启动，保证有工作目录；日志追加到 logs
     log_file = project_root / "logs" / f"{content_date}-{post_id}-comment-task.log"
     log_file.parent.mkdir(parents=True, exist_ok=True)
+    # --config 必须在子命令之前，否则 argparse 会报 unrecognized arguments
     lines = [
         "@echo off",
         f'cd /d "{project_root}"',
         f'echo [%date% %time%] start comment {content_date} {post_id}>> "{log_file}"',
         (
-            f'"{python_exe}" -m xhs_publisher comment '
-            f'--config "{config_path}" --date {content_date} --posts {post_id} '
+            f'"{python_exe}" -m xhs_publisher '
+            f'--config "{config_path}" comment --date {content_date} --posts {post_id} '
             f'>> "{log_file}" 2>&1'
         ),
-        f'echo [%date% %time%] exit %ERRORLEVEL%>> "{log_file}"',
+        "set ERR=%ERRORLEVEL%",
+        f'echo [%date% %time%] exit %ERR%>> "{log_file}"',
+        "exit /b %ERR%",
     ]
     script.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
     return script
@@ -240,6 +243,58 @@ def unschedule_comment_jobs(
         results.append((job.post_id, ok, msg))
     save_jobs(state_dir, content_date, kept)
     return results
+
+
+def cleanup_comment_job(
+    *,
+    project_root: Path,
+    state_dir: Path,
+    content_date: str,
+    post_id: str,
+    final_status: str = "done",
+    final_message: str = "",
+) -> tuple[bool, str]:
+    """评论执行完毕后清理：删 Windows 任务、更新 jobs 记录、去掉 runner 脚本。"""
+    jobs = load_jobs(state_dir, content_date)
+    target = next((j for j in jobs if j.post_id == post_id), None)
+    task_name = target.task_name if target else task_name_for(content_date, post_id)
+
+    ok, msg = True, "无系统任务记录"
+    if platform.system() == "Windows":
+        ok, msg = unregister_windows_task(task_name)
+
+    runner = Path(project_root) / "state" / "comment_runners" / f"{content_date}-{post_id}.cmd"
+    try:
+        if runner.exists():
+            runner.unlink()
+    except Exception as exc:  # noqa: BLE001
+        msg = f"{msg}；runner 删除失败: {exc}"
+
+    updated: list[CommentJob] = []
+    found = False
+    for job in jobs:
+        if job.post_id != post_id:
+            updated.append(job)
+            continue
+        found = True
+        job.status = final_status
+        job.message = final_message or msg
+        updated.append(job)
+    if not found:
+        updated.append(
+            CommentJob(
+                content_date=content_date,
+                post_id=post_id,
+                title="",
+                scheduled_at="",
+                run_at="",
+                task_name=task_name,
+                status=final_status,
+                message=final_message or msg,
+            )
+        )
+    save_jobs(state_dir, content_date, updated)
+    return ok, msg
 
 
 def parse_job_scheduled_at(value: str) -> datetime:

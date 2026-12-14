@@ -48,3 +48,7 @@ Thumbs.db
 
 # Local scheduled-task helpers
 **/scripts/comment-*.cmd
+
+# Local content packs — keep on disk, do not sync
+douyin-publisher/content/
+xiaohongshu-publisher/content/

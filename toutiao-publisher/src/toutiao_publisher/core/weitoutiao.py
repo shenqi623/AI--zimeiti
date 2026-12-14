@@ -109,36 +109,24 @@ class WeitoutiaoPublisher:
                 self._click_texts(page, ("发布",), required=True)
                 page.wait_for_timeout(3000)
                 self._shot(page, "published")
-                comment_ok = False
-                comment_msg = ""
+                # 发布时不抓微头条前台链、不做评论绑定（易误定位）；
+                # 需绑定长文时：long mark --url 后执行 toutiao wtt bind
                 if bind_url and bind_in_comment:
-                    if not is_public_article_url(bind_url):
-                        comment_ok = False
-                        comment_msg = (
-                            f"长文链接不是前台地址（{bind_url}），已跳过绑定；"
-                            "请审核通过后 long mark --url 再 wtt bind"
-                        )
-                        print(f"警告：{comment_msg}")
-                    else:
-                        wait_s = S.POST_PUBLISH_WAIT_MS / 1000
-                        print(f"微头条已提交，等待审核/可评论 {wait_s:.0f} 秒后再绑定长文…")
-                        page.wait_for_timeout(S.POST_PUBLISH_WAIT_MS)
-                        comment_ok, comment_msg = self._bind_long_in_comment(
-                            page, bind_url=bind_url, bind_title=bind_title
-                        )
+                    print(
+                        "微头条已发布；发布流程不自动抓链绑定。"
+                        "审核通过后请：toutiao long mark <目录> --url <长文链接> "
+                        "&& toutiao wtt bind <目录> --wtt-url <微头条前台链接>"
+                    )
                 result = {
                     "ok": True,
                     "mode": "publish",
-                    "url": page.url,
+                    "url": None,
                     "bind_url": bind_url or None,
-                    "bind_comment_ok": comment_ok if bind_url else None,
+                    "bind_comment_ok": None,
                     "message": (
-                        "微头条已发布"
-                        + (
-                            f"；评论区绑定长文：{'成功' if comment_ok else '失败 — ' + comment_msg}"
-                            if bind_url
-                            else ""
-                        )
+                        "微头条已发布（不抓取前台链接"
+                        + ("；长文绑定请稍后 wtt bind" if bind_url else "")
+                        + "）"
                     ),
                 }
 
@@ -890,7 +878,19 @@ class WeitoutiaoPublisher:
             return False, str(e)
 
     def _find_latest_weitoutiao_public_url(self, page: Page) -> Optional[str]:
-        """从作品管理微头条列表尝试复制/提取前台链接；绝不点侧栏「微头条」创作入口。"""
+        """兼容旧调用：列表第一条微头条（无正文片段时）。"""
+        return self.find_weitoutiao_public_url_by_snippet(page, "")
+
+    def find_weitoutiao_public_url_by_snippet(
+        self, page: Page, snippet: str
+    ) -> Optional[str]:
+        """从作品管理微头条列表按正文片段定位；绝不点侧栏「微头条」创作入口。
+
+        snippet 为空时取列表中最靠前的作品卡片（仅卡片内取链）。
+        """
+        key = (snippet or "").replace("\n", " ").strip()
+        key = key[: min(24, len(key))] if key else ""
+
         safe_goto(page, S.CONTENT_MANAGE_URL)
         page.wait_for_timeout(2500)
         # 只点内容区顶部的「微头条」页签（排除左侧导航）
@@ -901,7 +901,6 @@ class WeitoutiaoPublisher:
                 const t = (el.innerText || '').trim();
                 if (t !== '微头条') continue;
                 const r = el.getBoundingClientRect();
-                // 左侧导航一般 x 很小；顶栏 tabs 更靠右
                 if (r.left < 180) continue;
                 if (r.top > 220) continue;
                 el.click();
@@ -912,41 +911,61 @@ class WeitoutiaoPublisher:
         )
         page.wait_for_timeout(1200)
         if self._is_creator_publish_page(page):
-            # 误进发布页则退回管理
             safe_goto(page, S.CONTENT_MANAGE_URL)
             page.wait_for_timeout(2000)
 
-        # 页面上已有的前台链
         found = page.evaluate(
-            """() => {
-              const anchors = Array.from(document.querySelectorAll('a[href]'));
-              for (const a of anchors) {
-                const h = a.href || '';
-                if (/mp\\.toutiao\\.com/i.test(h)) continue;
-                if (/toutiao\\.com\\/(w\\/|item\\/|i\\d+)/i.test(h)) return h;
-              }
-              return null;
-            }"""
-        )
-        if found:
-            return str(found)
-
-        # 第一条微头条点「更多」→ 复制链接
-        opened = page.evaluate(
-            """() => {
-              const cards = Array.from(document.querySelectorAll('div, li, section'));
+            """({ key }) => {
+              const isPublic = (h) => {
+                if (!h || /mp\\.toutiao\\.com/i.test(h)) return false;
+                return /toutiao\\.com\\/(w\\/|item\\/|i\\d+)/i.test(h);
+              };
+              const cards = Array.from(document.querySelectorAll('div, li, section, article'));
+              let best = null;
+              let bestLen = 1e9;
               for (const card of cards) {
                 const text = (card.innerText || '').replace(/\\s+/g, ' ').trim();
                 if (text.length < 30 || text.length > 900) continue;
                 if (!(text.includes('已发布') || text.includes('审核中') || text.includes('修改'))) continue;
+                if (key && !text.includes(key)) continue;
+                if (text.length >= bestLen) continue;
+                const hrefs = Array.from(card.querySelectorAll('a[href]'))
+                  .map(a => a.href || '')
+                  .filter(isPublic);
+                if (!hrefs.length) continue;
+                best = hrefs[0];
+                bestLen = text.length;
+              }
+              return best;
+            }""",
+            {"key": key},
+        )
+        if found:
+            return str(found)
+
+        opened = page.evaluate(
+            """({ key }) => {
+              const cards = Array.from(document.querySelectorAll('div, li, section, article'));
+              let best = null;
+              let bestLen = 1e9;
+              for (const card of cards) {
+                const text = (card.innerText || '').replace(/\\s+/g, ' ').trim();
+                if (text.length < 30 || text.length > 900) continue;
+                if (!(text.includes('已发布') || text.includes('审核中') || text.includes('修改'))) continue;
+                if (key && !text.includes(key)) continue;
+                if (text.length >= bestLen) continue;
                 const more = Array.from(card.querySelectorAll('button, a, span, div')).find(el => {
                   const t = (el.innerText || '').trim();
                   return t === '更多';
                 });
-                if (more) { more.click(); return true; }
+                if (!more) continue;
+                best = more;
+                bestLen = text.length;
               }
+              if (best) { best.click(); return true; }
               return false;
-            }"""
+            }""",
+            {"key": key},
         )
         if opened:
             page.wait_for_timeout(700)
@@ -966,7 +985,24 @@ class WeitoutiaoPublisher:
                     return str(clip).strip()
             except Exception:
                 pass
+            popup = page.evaluate(
+                """() => {
+                  const isPublic = (h) => {
+                    if (!h || /mp\\.toutiao\\.com/i.test(h)) return false;
+                    return /toutiao\\.com\\/(w\\/|item\\/|i\\d+)/i.test(h);
+                  };
+                  const inputs = Array.from(document.querySelectorAll('input, textarea'));
+                  for (const el of inputs) {
+                    const v = (el.value || '').trim();
+                    if (isPublic(v)) return v;
+                  }
+                  return null;
+                }"""
+            )
+            if popup:
+                return str(popup)
         return None
+
     def _click_texts(self, page: Page, texts: tuple[str, ...], required: bool = False) -> bool:
         for text in texts:
             btn = page.get_by_role("button", name=re.compile(f"^{re.escape(text)}$"))

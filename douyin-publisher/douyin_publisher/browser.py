@@ -87,8 +87,45 @@ class BrowserSession:
         await self.page.screenshot(path=str(path), full_page=True)
         return path
 
+    async def detect_human_verify(self) -> bool:
+        """是否出现需人工处理的安全验证（短信/滑块等）。
+
+        不用笼统的「验证码」全文匹配，避免正常页面误报后空等。
+        """
+        page = self.page
+        markers = (
+            "接收短信验证码",
+            "请输入当前手机号",
+            "请完成安全验证",
+            "滑动验证",
+            "拖动滑块",
+            "短信验证码",
+        )
+        for text in markers:
+            try:
+                loc = page.get_by_text(text, exact=False)
+                if await loc.count() and await loc.first.is_visible():
+                    return True
+            except Exception:  # noqa: BLE001
+                continue
+        # 半屏短信弹窗常见结构
+        try:
+            modal = page.locator(".semi-modal-content, [class*='verify'], [class*='captcha']").filter(
+                has_text="验证"
+            )
+            if await modal.count() and await modal.first.is_visible():
+                inner = await modal.first.inner_text()
+                if any(k in inner for k in ("短信", "滑块", "安全验证", "手机号")):
+                    return True
+        except Exception:  # noqa: BLE001
+            pass
+        return False
+
     async def dismiss_overlays(self) -> None:
         page = self.page
+        # 安全验证弹窗时绝不点「取消」，否则会关掉短信验证
+        if await self.detect_human_verify():
+            return
         try:
             await page.keyboard.press("Escape")
         except Exception:  # noqa: BLE001
@@ -103,8 +140,7 @@ class BrowserSession:
             )
         except Exception:  # noqa: BLE001
             pass
-        # 尝试关闭常见确认/取消按钮
-        for text in ("取消", "关闭", "我知道了", "暂不", "以后再说"):
+        for text in ("关闭", "我知道了", "暂不", "以后再说"):
             try:
                 btn = page.get_by_role("button", name=text)
                 if await btn.count() and await btn.first.is_visible():
@@ -113,30 +149,20 @@ class BrowserSession:
                 continue
 
     async def wait_human_verify(self, timeout_seconds: int | None = None) -> bool:
-        """检测滑块/验证码等，暂停等待用户处理。"""
+        """检测滑块/短信验证等，暂停等待用户在浏览器里完成。"""
         timeout = timeout_seconds or self.cfg.human_verify_timeout_seconds
-        page = self.page
-        markers = ("滑动验证", "请完成安全验证", "验证码", "短信验证", "拖动滑块")
-        body = ""
-        try:
-            body = await page.inner_text("body")
-        except Exception:  # noqa: BLE001
-            return True
-        if not any(m in body for m in markers):
+        if not await self.detect_human_verify():
             return True
 
-        print("检测到人工验证界面，请在浏览器窗口中完成验证……")
+        print("检测到安全验证（短信/滑块），请在浏览器窗口完成，完成后会自动继续……")
         deadline = datetime.now().timestamp() + timeout
         while datetime.now().timestamp() < deadline:
-            await page.wait_for_timeout(2000)
-            try:
-                body = await page.inner_text("body")
-            except Exception:  # noqa: BLE001
-                continue
-            if not any(m in body for m in markers):
-                print("人工验证似乎已完成，继续。")
+            await self.page.wait_for_timeout(2000)
+            if not await self.detect_human_verify():
+                print("安全验证已完成，继续。")
+                await self.page.wait_for_timeout(1000)
                 return True
-        print("人工验证超时。")
+        print("安全验证超时。")
         return False
 
 

@@ -34,48 +34,60 @@ def open_note_manager(page: Page) -> None:
     dismiss_popups(page)
 
 
+def _status_from_text(text: str) -> str | None:
+    # 同时有「审核中」+「定时发布」时，按定时发布计（常见于刚提交）
+    if "定时发布" in text:
+        return "定时发布"
+    for cand in ("已发布", "未通过", "草稿", "审核中"):
+        if cand in text:
+            return cand
+    return None
+
+
 def _find_note_rows(page: Page, title: str) -> list[dict]:
-    """在笔记管理页按标题查找条目。"""
-    # 尽量通用：抓取含标题文本的卡片/行
+    """在笔记管理页按标题查找条目（按卡片去重，避免父子节点计成 2 条）。"""
     data = page.evaluate(
         """(title) => {
-          const results = [];
-          const walk = Array.from(document.querySelectorAll('tr, li, .note-item, .content, div'));
-          const seen = new Set();
-          for (const el of walk) {
+          const statusRe = /定时发布|审核中|已发布|未通过|草稿/;
+          const timeRe = /20\\d{2}[-/]\\d{1,2}[-/]\\d{1,2}\\s+\\d{1,2}:\\d{2}/;
+          const all = Array.from(
+            document.querySelectorAll(
+              '[class*="note-item"], [class*="NoteItem"], [class*="content-item"], [class*="note-card"], article, li, tr, div'
+            )
+          );
+          const matched = [];
+          for (const el of all) {
             const text = (el.innerText || '').trim();
-            if (!text || text.length > 800) continue;
+            if (!text || text.length > 500) continue;
             if (!text.includes(title)) continue;
-            // 避免父节点重复
-            const key = text.slice(0, 120);
-            if (seen.has(key)) continue;
-            // 跳过明显过大的祖先块：只收较紧凑节点
-            if (text.split('\\n').length > 30) continue;
-            seen.add(key);
-            results.push(text);
+            // 必须像一张笔记卡：带状态或时间，且别太大
+            if (!statusRe.test(text) && !timeRe.test(text)) continue;
+            const lines = text.split('\\n').filter(Boolean);
+            if (lines.length > 20) continue;
+            matched.push(el);
           }
-          return results.slice(0, 20);
+          // 只保留最内层节点：父含标题+状态时，子标题节点也会命中 → 会造成假重复
+          const leaves = matched.filter(
+            (el) => !matched.some((other) => other !== el && el.contains(other))
+          );
+          return leaves.map((el) => (el.innerText || '').trim()).slice(0, 10);
         }""",
         title,
     )
     rows = []
     for text in data or []:
-        status = None
-        for cand in ("定时发布", "审核中", "已发布", "未通过", "草稿"):
-            if cand in text:
-                status = cand
-                break
-        # 尝试提取时间 YYYY-MM-DD HH:MM
+        status = _status_from_text(text)
         m = re.search(r"20\d{2}[-/]\d{1,2}[-/]\d{1,2}\s+\d{1,2}:\d{2}", text)
         page_time = m.group(0).replace("/", "-") if m else None
         rows.append({"text": text, "status": status, "time": page_time})
-    # 去重：完全相同 text
+    # 再按「状态+时间」签名去重（同卡不同包装）
     uniq = []
-    seen_text = set()
+    seen_sig = set()
     for r in rows:
-        if r["text"] in seen_text:
+        sig = f"{r.get('status')}|{r.get('time')}|{title}"
+        if sig in seen_sig:
             continue
-        seen_text.add(r["text"])
+        seen_sig.add(sig)
         uniq.append(r)
     return uniq
 

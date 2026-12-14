@@ -34,7 +34,8 @@ class PostState:
     screenshot_path: str | None = None
     error: str | None = None
     confirm_token: str | None = None
-    # 自评引导评论：pending / commented / already_exists / failed / skipped
+    # 自评引导评论：pending(已排队未跑) / commented / already_exists / failed / skipped
+    # 成功或失败都只记一次，不再自动重试
     comment_status: str | None = None
     comment_at: str | None = None
     comment_url: str | None = None
@@ -47,7 +48,13 @@ class PostState:
         return self.status in {"submitted", "verified", "needs_manual_check"}
 
     def should_skip_comment(self) -> bool:
-        return self.comment_status in {"commented", "already_exists", "skipped"}
+        # 已执行过（成功/失败/跳过）不再跑；pending 表示仅排队未执行
+        return self.comment_status in {
+            "commented",
+            "already_exists",
+            "skipped",
+            "failed",
+        }
 
 
 _POST_FIELD_NAMES = {f.name for f in fields(PostState)}

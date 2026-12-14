@@ -13,7 +13,11 @@ from xhs_publisher.browser import BrowserSession
 from xhs_publisher.commenter import post_own_comment
 from xhs_publisher.config import Config, load_config
 from xhs_publisher.content_pack import load_day_packs
-from xhs_publisher.job_scheduler import schedule_comment_jobs, unschedule_comment_jobs
+from xhs_publisher.job_scheduler import (
+    cleanup_comment_job,
+    schedule_comment_jobs,
+    unschedule_comment_jobs,
+)
 from xhs_publisher.publisher import publish_one
 from xhs_publisher.report import (
     RunLogger,
@@ -102,7 +106,7 @@ def _build_parser() -> argparse.ArgumentParser:
     comment.add_argument(
         "--force",
         action="store_true",
-        help="即使状态不是「已发布」也尝试评论",
+        help="强制再评论（忽略已成功/失败记录；也可在未「已发布」时尝试）",
     )
 
     sched_c = sub.add_parser(
@@ -156,13 +160,33 @@ def _register_comment_os_jobs(
 
 
 def _apply_comment_result(ps: PostState, result) -> None:
-    ps.comment_status = result.status
-    ps.comment_error = None if result.ok else result.message
+    """成败都落盘记录；pending（未公开）也记为 failed，保证只执行一次。"""
+    status = result.status
+    message = result.message
+    # 定时任务/命令已跑过但笔记未公开：记失败，不再自动重试
+    if status == "pending":
+        status = "failed"
+        message = f"已尝试一次但仍未公开：{result.message}"
+    ps.comment_status = status
+    ps.comment_at = fmt_iso(datetime.now(BJ))
     if result.note_url:
         ps.comment_url = result.note_url
-    if result.ok or result.status == "already_exists":
-        ps.comment_at = fmt_iso(datetime.now(BJ))
+    if result.ok or status == "already_exists":
         ps.comment_error = None
+    else:
+        ps.comment_error = message
+
+
+def _cleanup_after_comment(cfg: Config, content_date: str, post_id: str, result_status: str) -> None:
+    ok, msg = cleanup_comment_job(
+        project_root=cfg.project_root,
+        state_dir=cfg.state_dir,
+        content_date=content_date,
+        post_id=post_id,
+        final_status="done",
+        final_message=f"评论已执行({result_status})，已清理定时任务",
+    )
+    print(f"[{post_id}] 评论任务清理: {'OK' if ok else 'WARN'} — {msg}")
 
 
 def _maybe_auto_comment(
@@ -176,14 +200,14 @@ def _maybe_auto_comment(
     logger: RunLogger | None = None,
     force: bool = False,
 ) -> dict:
-    """按配置尝试自评；返回写入结果报告的字段。"""
+    """按配置尝试自评；返回写入结果报告的字段。成败只跑一次并清理定时任务。"""
     info = {"comment_result": "", "comment_note": ""}
     if not cfg.auto_comment_enabled and not force:
         info["comment_result"] = "disabled"
         return info
-    if ps.should_skip_comment():
+    if ps.should_skip_comment() and not force:
         info["comment_result"] = ps.comment_status or "skipped"
-        info["comment_note"] = "已评论过，跳过"
+        info["comment_note"] = "已执行过评论（成功或失败），跳过"
         return info
 
     result = post_own_comment(
@@ -197,18 +221,24 @@ def _maybe_auto_comment(
         only_when_published=cfg.auto_comment_only_when_published and not force,
     )
     _apply_comment_result(ps, result)
-    info["comment_result"] = result.status
-    info["comment_note"] = result.message
+    recorded = ps.comment_status or result.status
+    info["comment_result"] = recorded
+    info["comment_note"] = ps.comment_error or result.message
     if logger:
         logger.log(
             post_id=pack.post_id,
             step="comment",
-            result=result.status,
-            error=None if result.ok else result.message,
+            result=recorded,
+            error=None if result.ok else (ps.comment_error or result.message),
             screenshot=str(result.screenshot) if result.screenshot else None,
             extra={"url": result.note_url},
         )
-    print(f"[{pack.post_id}] 评论: {result.status} — {result.message}")
+    print(f"[{pack.post_id}] 评论: {recorded} — {info['comment_note']}")
+    # 无论成败，执行过后清理本机定时任务，避免再次触发
+    try:
+        _cleanup_after_comment(cfg, content_date, pack.post_id, recorded)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[{pack.post_id}] 评论任务清理异常: {exc}")
     return info
 
 
@@ -387,6 +417,38 @@ def cmd_publish(cfg: Config, args: argparse.Namespace) -> int:
                 result_row["screenshot"] = ps.screenshot_path
                 result_row["needs_manual"] = v.status == "needs_manual_check" or v.duplicate
                 result_row["duplicate"] = v.duplicate
+                # 已存在同样要排队评论（此前漏掉，导致整批无定时评论任务）
+                if (
+                    cfg.auto_comment_enabled
+                    and cfg.auto_comment_schedule_os_task
+                    and not ps.should_skip_comment()
+                    and v.count >= 1
+                    and v.page_status != "已发布"
+                ):
+                    ps.comment_status = "pending"
+                    ps.comment_error = "已安排公开后自动评论"
+                    comment_job_items.append(
+                        (pack.post_id, pack.title, sched.scheduled_at)
+                    )
+                    result_row["comment_result"] = "scheduled"
+                    result_row["comment_note"] = (
+                        f"将在公开时间 +{cfg.auto_comment_delay_minutes_after_go_live} 分钟自动评论"
+                    )
+                elif (
+                    cfg.auto_comment_enabled
+                    and v.page_status == "已发布"
+                    and not ps.should_skip_comment()
+                ):
+                    cinfo = _maybe_auto_comment(
+                        page=session.page,
+                        cfg=cfg,
+                        pack=pack,
+                        ps=ps,
+                        content_date=args.date,
+                        page_status=v.page_status,
+                        logger=logger,
+                    )
+                    result_row.update(cinfo)
                 results.append(result_row)
                 save_state(cfg.state_dir, batch)
                 continue
@@ -396,8 +458,10 @@ def cmd_publish(cfg: Config, args: argparse.Namespace) -> int:
 
             # 单篇最多重试 1 次；重试前再查笔记管理
             attempt_result = None
+            # 只自动重试 1 次，避免反复暂存堆满草稿箱
             for attempt in range(2):
                 if attempt > 0:
+                    print(f"[{pack.post_id}] 第 {attempt + 1} 次尝试（将尽量不恢复旧草稿）…")
                     try:
                         if count_by_title(session.page, pack.title) >= 1:
                             print(f"[{pack.post_id}] 重试前发现已存在，不再提交")
@@ -457,13 +521,22 @@ def cmd_publish(cfg: Config, args: argparse.Namespace) -> int:
                         content_date=args.date,
                         post_id=pack.post_id,
                     )
-                    if v.count >= 1 and v.status in {"verified", "needs_manual_check"}:
-                        ps.status = v.status
+                    if v.count >= 1 and (
+                        v.status in {"verified", "needs_manual_check"} or v.duplicate
+                    ):
+                        # 提交过程报错但管理页已有条目 → 以核对结果为准
+                        if v.duplicate:
+                            ps.status = "needs_manual_check"
+                        else:
+                            ps.status = v.status
                         result_row["submit_result"] = "uncertain_but_found"
                         result_row["verify_result"] = v.status
                         result_row["note"] = f"提交报错但管理页已找到: {v.message}"
                         result_row["screenshot"] = str(v.screenshot) if v.screenshot else None
-                        result_row["needs_manual"] = v.status == "needs_manual_check"
+                        result_row["needs_manual"] = (
+                            v.status == "needs_manual_check" or v.duplicate
+                        )
+                        result_row["duplicate"] = v.duplicate
                         results.append(result_row)
                         save_state(cfg.state_dir, batch)
                         if not args.continue_on_error and not v.ok:
@@ -496,6 +569,7 @@ def cmd_publish(cfg: Config, args: argparse.Namespace) -> int:
 
             ps.status = "filled" if args.dry_run else "submitted"
             ps.submitted_at = fmt_iso(datetime.now(BJ))
+            ps.error = None
             ps.screenshot_path = str(attempt_result.screenshot) if attempt_result.screenshot else None
             result_row["submit_result"] = "dry_run" if args.dry_run else "submitted"
             result_row["screenshot"] = ps.screenshot_path
@@ -753,9 +827,8 @@ def cmd_comment(cfg: Config, args: argparse.Namespace) -> int:
             )
             row.update(cinfo)
             if cinfo["comment_result"] in {"failed"}:
+                # 已记录，不重试；仅标到报告里便于人工查看
                 had_error = True
-                row["needs_manual"] = True
-            elif cinfo["comment_result"] == "pending":
                 row["needs_manual"] = True
             results.append(row)
             save_state(cfg.state_dir, batch)

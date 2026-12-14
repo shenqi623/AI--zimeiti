@@ -9,6 +9,9 @@ env/
 dist/
 build/
 
+# 内容包仅本机使用，不同步到远端
+content/
+
 browser_data/
 state/
 logs/

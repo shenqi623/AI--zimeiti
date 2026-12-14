@@ -19,33 +19,49 @@ class LoginStatus:
     url: str = ""
 
 
-def _looks_logged_in(page: Page) -> bool:
-    url = page.url or ""
-    if "login" in url.lower():
-        return False
-    # 登录页特征
+_CREATOR_LOGIN_COOKIES = (
+    "web_session",
+    "customer-sso-sid",
+    "galaxy_creator_session_id",
+    "access-token-creator.xiaohongshu.com",
+    "x-user-id-creator.xiaohongshu.com",
+)
+
+
+def _on_login_page(page: Page) -> bool:
+    url = (page.url or "").lower()
+    if "login" in url or "redirectreason=401" in url:
+        return True
     for sel in (".login-container", ".qrcode-img", ".login-btn"):
         try:
             el = page.query_selector(sel)
             if el and el.is_visible():
-                return False
+                return True
         except Exception:
             pass
-    # 已登录常见元素 / cookie
+    return False
+
+
+def _has_login_cookies(page: Page) -> bool:
     cookies = page.context.cookies()
-    cookie_names = {c.get("name", "") for c in cookies}
-    if any(n in cookie_names for n in ("web_session", "customer-sso-sid", "x-user-id-creator.xiaohongshu.com")):
-        # 再确认不在登录页
-        if "login" not in url.lower():
-            return True
+    names = {c.get("name", "") for c in cookies}
+    return any(n in names for n in _CREATOR_LOGIN_COOKIES)
+
+
+def _looks_logged_in(page: Page) -> bool:
+    if _on_login_page(page):
+        return False
+    if _has_login_cookies(page):
+        return True
     # 发布入口可见
     try:
         if page.get_by_text("发布笔记").count() > 0:
             return True
-        if page.get_by_text("创作中心").count() > 0 and "login" not in url.lower():
+        if page.get_by_text("创作中心").count() > 0:
             return True
     except Exception:
         pass
+    url = page.url or ""
     return "creator.xiaohongshu.com" in url and "login" not in url.lower()
 
 
@@ -63,7 +79,20 @@ def check_login(page: Page, timeout_ms: int = 30000) -> LoginStatus:
     url = page.url
     if _looks_logged_in(page):
         return LoginStatus(True, "已登录（发布页可访问）", url)
-    return LoginStatus(False, "未登录或登录已失效，请运行 login 重新扫码登录", url)
+
+    if _has_login_cookies(page):
+        return LoginStatus(
+            False,
+            "登录已失效（被踢出或过期）。请重新运行: python -m xhs_publisher login --account deve",
+            url,
+        )
+    return LoginStatus(
+        False,
+        "尚未登录创作者中心。请先运行：\n"
+        "  python -m xhs_publisher login --account deve\n"
+        "在弹出的浏览器里扫码，看到创作中心首页后再执行 publish。",
+        url,
+    )
 
 
 def login_interactive(session: BrowserSession, timeout_seconds: int = 300) -> LoginStatus:

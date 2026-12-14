@@ -40,3 +40,5 @@ def test_comment_status_roundtrip(tmp_path: Path):
     assert not loaded.posts["p1"].should_skip_comment()
     loaded.posts["p1"].comment_status = "commented"
     assert loaded.posts["p1"].should_skip_comment()
+    loaded.posts["p1"].comment_status = "failed"
+    assert loaded.posts["p1"].should_skip_comment()

@@ -61,6 +61,34 @@ class CommentPublisher:
         except Exception:
             pass
 
+    def _title_mismatch_message(
+        self, page: Page, expected_title: Optional[str]
+    ) -> Optional[str]:
+        """打开页后校验标题；不符则返回错误文案。"""
+        want = (expected_title or "").strip()
+        if not want:
+            return None
+        key = want[: min(12, len(want))]
+        if len(key) < 4:
+            return None
+        try:
+            text = page.evaluate(
+                """() => {
+                  const h = document.querySelector('h1, h2, [class*="title"]');
+                  const head = (h && (h.innerText || '')) || '';
+                  const body = (document.body && document.body.innerText) || '';
+                  return (head + '\\n' + body.slice(0, 2500)).replace(/\\s+/g, ' ');
+                }"""
+            )
+        except Exception:
+            text = ""
+        if key in (text or ""):
+            return None
+        return (
+            f"打开的页面与预期作品不符（未找到标题「{key}…」），已中止评论。"
+            "请检查 long_publish.json / 作品链接是否抓错。"
+        )
+
     def post(
         self,
         *,
@@ -105,8 +133,12 @@ class CommentPublisher:
         keep_browser_open: bool = False,
         sort_urls: bool = True,
         stop_on_fatal: bool = True,
+        title_hints: Optional[dict[str, str]] = None,
     ) -> dict:
-        """对多个作品依次发同一条评论；默认按链接字符串排序后执行。"""
+        """对多个作品依次发同一条评论；默认按链接字符串排序后执行。
+
+        title_hints: url → 期望标题片段；打开页后若不包含该片段则中止，避免发到错误作品。
+        """
         body = (text or "").strip()
         if not body:
             raise ValueError("评论内容为空")
@@ -115,6 +147,7 @@ class CommentPublisher:
         if not ordered:
             raise ValueError("没有有效的前台作品链接")
 
+        hints = title_hints or {}
         items: list[dict] = []
         fatal = False
         fatal_msg = ""
@@ -140,8 +173,13 @@ class CommentPublisher:
             for i, url in enumerate(ordered, start=1):
                 print(f"\n[{i}/{len(ordered)}] 评论 → {url}")
                 try:
+                    hint = hints.get(url) or hints.get(url.rstrip("/")) or hints.get(url.rstrip("/") + "/")
                     ok, msg, pinned, already = self._post_on_page(
-                        page, content_url=url, text=body, pin=pin
+                        page,
+                        content_url=url,
+                        text=body,
+                        pin=pin,
+                        expected_title=hint,
                     )
                     item = {
                         "ok": ok,
@@ -209,6 +247,187 @@ class CommentPublisher:
         }
         return summary
 
+    def post_by_titles(
+        self,
+        *,
+        targets: list[dict],
+        text: str,
+        pin: bool = True,
+        keep_browser_open: bool = False,
+        stop_on_fatal: bool = False,
+    ) -> dict:
+        """按标题/正文片段在作品管理定位作品，再打开前台评论。
+
+        targets 项：{"title": str, "kind": "long"|"wtt"}；wtt 的 title 为正文片段。
+        """
+        body = (text or "").strip()
+        if not body:
+            raise ValueError("评论内容为空")
+        cleaned: list[dict] = []
+        for t in targets or []:
+            if not isinstance(t, dict):
+                continue
+            title = str(t.get("title") or "").strip()
+            kind = str(t.get("kind") or "long").strip().lower()
+            if not title:
+                continue
+            if kind not in ("long", "wtt"):
+                kind = "long"
+            cleaned.append({"title": title, "kind": kind})
+        if not cleaned:
+            raise ValueError("没有可用于定位的标题")
+
+        items: list[dict] = []
+        fatal = False
+        fatal_msg = ""
+        resolved_urls: list[str] = []
+
+        with chrome_context(self.profile_dir, headless=self.headless) as (_, _, page):
+            auth = ToutiaoPublisher(
+                profile_dir=self.profile_dir, headless=False, debug=self.debug
+            )
+            safe_goto(page, S.HOME_URL)
+            page.wait_for_timeout(1200)
+            logged_in, _ = auth._verify_login(page, navigate=False)
+            if not logged_in:
+                logged_in, _ = auth.ensure_login_on_page(page, timeout_sec=300)
+            if not logged_in:
+                raise RuntimeError("登录失败或超时，无法评论。请重试：toutiao login")
+
+            if not self._ensure_front_login(page, timeout_sec=300):
+                raise RuntimeError(
+                    "前台 www.toutiao.com 未登录，无法评论。"
+                    "请在自动化 Chrome 窗口登录前台后重试（账号可与后台相同）。"
+                )
+
+            for i, target in enumerate(cleaned, start=1):
+                title = target["title"]
+                kind = target["kind"]
+                label = "长文" if kind == "long" else "微头条"
+                print(f"\n[{i}/{len(cleaned)}] 按{label}标题定位 → {title[:40]}…")
+                try:
+                    content_url = self._resolve_front_url_by_title(
+                        page, auth, title=title, kind=kind
+                    )
+                    if not content_url:
+                        item = {
+                            "ok": False,
+                            "pinned": False,
+                            "already_exists": False,
+                            "url": None,
+                            "title": title,
+                            "kind": kind,
+                            "message": (
+                                f"作品管理中未找到可打开的{label}（仍在审核或标题不匹配）。"
+                                "可稍后再试，或手动 comment post --url"
+                            ),
+                            "fatal": False,
+                        }
+                        items.append(item)
+                        print(f"失败：{item['message']}")
+                        continue
+
+                    resolved_urls.append(content_url)
+                    print(f"  定位到：{content_url}")
+                    # 长文用标题校验；微头条用片段校验（页面未必含完整标题）
+                    hint = title if kind == "long" else title[:12]
+                    ok, msg, pinned, already = self._post_on_page(
+                        page,
+                        content_url=content_url,
+                        text=body,
+                        pin=pin,
+                        expected_title=hint if kind == "long" else None,
+                    )
+                    item = {
+                        "ok": ok,
+                        "pinned": pinned if ok else False,
+                        "already_exists": already,
+                        "url": content_url,
+                        "title": title,
+                        "kind": kind,
+                        "message": msg,
+                        "fatal": False,
+                    }
+                    items.append(item)
+                    print(("成功" if ok else "失败") + f"：{msg}")
+                    if not ok and _is_comment_fatal(msg) and stop_on_fatal:
+                        fatal = True
+                        fatal_msg = msg
+                        print("遇到系统级错误，停止后续评论")
+                        break
+                except Exception as e:
+                    err = str(e)
+                    if "TargetClosed" in err or "has been closed" in err:
+                        err = (
+                            "浏览器被关闭，评论中断。"
+                            "请重新运行；等待/操作时不要关自动化 Chrome。"
+                        )
+                        fatal = True
+                    item = {
+                        "ok": False,
+                        "pinned": False,
+                        "already_exists": False,
+                        "url": None,
+                        "title": title,
+                        "kind": kind,
+                        "message": err,
+                        "fatal": True,
+                    }
+                    items.append(item)
+                    print(f"异常：{err}")
+                    if stop_on_fatal:
+                        fatal_msg = err
+                        break
+
+            if keep_browser_open:
+                try:
+                    input("浏览器保持打开，确认无误后按回车关闭…")
+                except EOFError:
+                    page.wait_for_timeout(5000)
+
+        ok_n = sum(1 for x in items if x.get("ok"))
+        fail_n = len(items) - ok_n
+        pending_n = len(cleaned) - len(items)
+        return {
+            "ok": (not fatal) and fail_n == 0 and pending_n == 0,
+            "fatal": fatal,
+            "message": fatal_msg
+            or (
+                f"完成 {ok_n} 成功 / {fail_n} 失败"
+                + (f" / {pending_n} 未执行" if pending_n else "")
+            ),
+            "total": len(cleaned),
+            "done": len(items),
+            "ok_count": ok_n,
+            "fail_count": fail_n,
+            "text_chars": len(body),
+            "pin": pin,
+            "by_title": True,
+            "urls": resolved_urls,
+            "items": items,
+        }
+
+    def _resolve_front_url_by_title(
+        self,
+        page: Page,
+        auth: ToutiaoPublisher,
+        *,
+        title: str,
+        kind: str,
+    ) -> Optional[str]:
+        """评论时按标题在作品管理取链（仅匹配行内）。"""
+        if kind == "wtt":
+            from toutiao_publisher.core.weitoutiao import WeitoutiaoPublisher
+
+            wtt = WeitoutiaoPublisher(profile_dir=self.profile_dir, debug=self.debug)
+            return wtt.find_weitoutiao_public_url_by_snippet(page, title)
+
+        # 可能仍在 mp 后台，先确保登录态可用
+        url = auth.resolve_article_url_by_title(page, title)
+        if url and is_public_content_url(url):
+            return url
+        return None
+
     def _post_on_page(
         self,
         page: Page,
@@ -216,6 +435,7 @@ class CommentPublisher:
         content_url: str,
         text: str,
         pin: bool,
+        expected_title: Optional[str] = None,
     ) -> tuple[bool, str, bool, bool]:
         """返回 (ok, message, pinned, already_exists)。"""
         safe_goto(page, content_url)
@@ -224,6 +444,11 @@ class CommentPublisher:
 
         if is_creator_publish_page(page):
             return False, "当前停在发布页，已中止，避免误发新作品", False, False
+
+        mismatch = self._title_mismatch_message(page, expected_title)
+        if mismatch:
+            self._shot(page, "fail_title_mismatch")
+            return False, mismatch, False, False
 
         # 前台登录与后台创作者登录不是一回事（同账号也可能缺 www cookie）
         if self._needs_front_login(page):

@@ -13,6 +13,26 @@ _HTML_IMG = re.compile(
     re.IGNORECASE,
 )
 
+# 公众号常见图注/参考样式（对齐素材「文章复制页」）
+_IMG_STYLE = "max-width:100%;height:auto;display:block;margin:0 auto;"
+_CAPTION_STYLE = (
+    "font-size:12px;line-height:1.5;color:#888;text-align:center;margin-top:7px;"
+)
+_REF_STYLE = "margin:19px 0 0;font-size:12px;color:#767676;line-height:1.65;"
+_CAPTION_LINE = re.compile(
+    r"<p>\s*(▲[^<]*?)\s*</p>",
+    re.IGNORECASE,
+)
+_IMG_THEN_CAPTION = re.compile(
+    r"<p>\s*(<img\b[^>]*>)\s*</p>\s*<p>\s*(▲[^<]*?)\s*</p>",
+    re.IGNORECASE,
+)
+_BARE_IMG = re.compile(r"<p>\s*(<img\b[^>]*>)\s*</p>", re.IGNORECASE)
+_REF_LINE = re.compile(
+    r"<p>(\s*参考[：:][\s\S]*?)</p>",
+    re.IGNORECASE,
+)
+
 
 def markdown_to_html(text: str) -> str:
     return markdown.markdown(
@@ -20,6 +40,50 @@ def markdown_to_html(text: str) -> str:
         extensions=["extra", "sane_lists", "nl2br"],
         output_format="html5",
     )
+
+
+def _ensure_img_style(img_tag: str) -> str:
+    if re.search(r"\bstyle\s*=", img_tag, re.IGNORECASE):
+        return re.sub(
+            r"\bstyle\s*=\s*([\"'])(.*?)\1",
+            lambda m: f'style={m.group(1)}{_IMG_STYLE}{m.group(2)}{m.group(1)}',
+            img_tag,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+    return img_tag.replace("<img", f'<img style="{_IMG_STYLE}"', 1)
+
+
+def style_wechat_html(html: str) -> str:
+    """套上公众号标准样式：图+▲图注、文末「参考：」小字。"""
+
+    def repl_pair(m: re.Match[str]) -> str:
+        img = _ensure_img_style(m.group(1))
+        caption = m.group(2).strip()
+        return (
+            f"<figure style=\"margin:14px 0;padding:0;\">{img}"
+            f'<figcaption style="{_CAPTION_STYLE}">{caption}</figcaption></figure>'
+        )
+
+    html = _IMG_THEN_CAPTION.sub(repl_pair, html)
+
+    def repl_bare_img(m: re.Match[str]) -> str:
+        return f'<p style="margin:14px 0;text-align:center;">{_ensure_img_style(m.group(1))}</p>'
+
+    html = _BARE_IMG.sub(repl_bare_img, html)
+
+    def repl_caption(m: re.Match[str]) -> str:
+        caption = m.group(1).strip()
+        return f'<p style="{_CAPTION_STYLE}">{caption}</p>'
+
+    html = _CAPTION_LINE.sub(repl_caption, html)
+
+    def repl_ref(m: re.Match[str]) -> str:
+        inner = m.group(1).strip()
+        return f'<p style="{_REF_STYLE}">{inner}</p>'
+
+    html = _REF_LINE.sub(repl_ref, html)
+    return html
 
 
 def extract_digest_from_markdown(text: str) -> str:
@@ -149,10 +213,12 @@ def rewrite_images(
     if fmt == "markdown":
         text = _MD_IMG.sub(repl_md, text)
         html = markdown_to_html(text)
-        return _HTML_IMG.sub(repl_html, html)
+        html = _HTML_IMG.sub(repl_html, html)
+        return style_wechat_html(html)
 
     if fmt == "html":
-        return _HTML_IMG.sub(repl_html, text)
+        html = _HTML_IMG.sub(repl_html, text)
+        return style_wechat_html(html)
 
     # plain text
     escaped = (

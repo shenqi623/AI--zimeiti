@@ -48,7 +48,7 @@ comment_text = "我每日给大家分享热点信息，大家帮忙点点关注�
 comment_text_file = "comment-default.txt"
 # 正式发布成功后延时自动评论（draft 不触发）
 comment_after_publish = true
-comment_after_publish_minutes = 7
+comment_after_publish_minutes = 8
 
 # ============================================================
 # 百家号（官方 API）

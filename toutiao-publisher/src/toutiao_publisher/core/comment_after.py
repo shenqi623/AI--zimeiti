@@ -1,4 +1,4 @@
-"""正式发布成功后：延时用默认文案发前台评论。"""
+"""正式发布成功后：延时按标题定位作品并发默认运营评论。"""
 
 from __future__ import annotations
 
@@ -7,13 +7,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
 
-from toutiao_publisher.core.comment import (
-    CommentPublisher,
-    is_public_content_url,
-    normalize_comment_urls,
-)
+from toutiao_publisher.core.comment import CommentPublisher
 from toutiao_publisher.core.config import AppConfig, load_config, resolve_comment_text
-from toutiao_publisher.core.long_publish import is_public_article_url, load_long_publish
+from toutiao_publisher.core.long_publish import load_long_publish
 
 
 def clamp_comment_delay_minutes(minutes: int) -> int:
@@ -29,27 +25,49 @@ def collect_front_urls_from_result(
     *,
     article_dir: Optional[Path] = None,
 ) -> list[str]:
-    """从发布结果 / long_publish.json 收集前台作品链接。"""
-    found: list[str] = []
+    """兼容旧调用：发布已不再抓链，通常返回空列表。"""
+    del result, article_dir
+    return []
 
-    def add(u: object) -> None:
-        s = (str(u) if u is not None else "").strip()
-        if not s:
+
+def _wtt_snippet(text: str) -> str:
+    s = (text or "").replace("\r", "\n").strip()
+    if not s:
+        return ""
+    line = s.split("\n", 1)[0].strip()
+    return line[:24] if line else s[:24]
+
+
+def collect_title_targets(
+    result: Optional[dict] = None,
+    *,
+    article_dir: Optional[Path] = None,
+    prefer_wtt: bool = False,
+) -> list[dict[str, str]]:
+    """收集延时评论定位目标：long 用标题，wtt 用正文前缀。"""
+    targets: list[dict[str, str]] = []
+    seen: set[str] = set()
+
+    def add(title: str, kind: str) -> None:
+        t = (title or "").strip()
+        if not t:
             return
-        if is_public_content_url(s) or is_public_article_url(s):
-            found.append(s)
+        key = f"{kind}:{t[:40]}"
+        if key in seen:
+            return
+        seen.add(key)
+        targets.append({"title": t, "kind": kind})
 
+    # 结果里的标题
     if isinstance(result, dict):
-        add(result.get("article_url"))
-        add(result.get("url"))
-        add(result.get("weitoutiao_url"))
-        add(result.get("wtt_url"))
-        for key in ("long", "wtt"):
-            nested = result.get(key)
-            if isinstance(nested, dict):
-                add(nested.get("article_url"))
-                add(nested.get("url"))
-                add(nested.get("weitoutiao_url"))
+        add(str(result.get("title") or ""), "long")
+        long_n = result.get("long")
+        if isinstance(long_n, dict):
+            add(str(long_n.get("title") or ""), "long")
+        adapted = str(result.get("adapted") or "")
+        if prefer_wtt or adapted == "wtt_only":
+            # 纯微头条包：下面从目录取正文片段
+            pass
 
     if article_dir is not None:
         try:
@@ -57,46 +75,21 @@ def collect_front_urls_from_result(
 
             cfg = load_config()
             bundle = load_article_dir(Path(article_dir), cfg, require_long=False)
-            record = load_long_publish(bundle.directory) if bundle.has_long else None
-            if record and record.has_url():
-                add(record.url)
+            if bundle.has_long:
+                title = ""
+                record = load_long_publish(bundle.directory)
+                if record and record.title:
+                    title = record.title.strip()
+                if not title:
+                    title = (bundle.title or "").strip()
+                add(title, "long")
+            # 纯微头条，或 both 且需要一并评微头条
+            if bundle.weitoutiao and (not bundle.has_long or prefer_wtt):
+                add(_wtt_snippet(bundle.weitoutiao.body_text), "wtt")
         except Exception:
             pass
 
-    try:
-        return normalize_comment_urls(found, sort_urls=False)
-    except ValueError:
-        # 个别非法链已在 add 时过滤；兜底去重
-        out: list[str] = []
-        seen: set[str] = set()
-        for u in found:
-            key = u.rstrip("/")
-            if key in seen:
-                continue
-            seen.add(key)
-            out.append(u)
-        return out
-
-
-def _try_refresh_wtt_url(profile: Optional[Path]) -> Optional[str]:
-    """等待后仍缺微头条前台链时，打开作品管理再抓一次。"""
-    try:
-        from toutiao_publisher.core.browser import chrome_context
-        from toutiao_publisher.core.publisher import ToutiaoPublisher
-        from toutiao_publisher.core.weitoutiao import WeitoutiaoPublisher
-
-        pub = WeitoutiaoPublisher(profile_dir=profile)
-        with chrome_context(pub.profile_dir, headless=False) as (_, _, page):
-            auth = ToutiaoPublisher(profile_dir=pub.profile_dir, headless=False)
-            logged_in, _ = auth.ensure_login_on_page(page, timeout_sec=120)
-            if not logged_in:
-                return None
-            url = pub._find_latest_weitoutiao_public_url(page)
-            if url and is_public_content_url(url):
-                return url
-    except Exception as e:
-        print(f"警告：刷新微头条前台链接失败: {e}")
-    return None
+    return targets
 
 
 def run_comment_after_publish(
@@ -112,7 +105,8 @@ def run_comment_after_publish(
     cfg: Optional[AppConfig] = None,
 ) -> dict[str, Any]:
     """
-    发布成功后延时评论。失败只返回结果，不抛致命错误。
+    发布成功后延时评论：按标题在作品管理定位，不依赖发布时抓链。
+    失败只返回结果，不抛致命错误。
     """
     cfg = cfg or load_config()
     do_it = cfg.comment_after_publish if enabled is None else bool(enabled)
@@ -127,8 +121,10 @@ def run_comment_after_publish(
         "ok": False,
         "skipped": False,
         "urls": [],
+        "titles": [],
         "message": "",
         "items": [],
+        "by_title": True,
     }
 
     if not do_it:
@@ -150,16 +146,19 @@ def run_comment_after_publish(
         print(f"[延时评论] {summary['message']}")
         return summary
 
-    urls = collect_front_urls_from_result(result, article_dir=article_dir)
+    targets = collect_title_targets(
+        result, article_dir=article_dir, prefer_wtt=prefer_wtt_refresh
+    )
+    summary["titles"] = [f"{t['kind']}:{t['title'][:40]}" for t in targets]
+
     due = started + timedelta(minutes=delay)
     now = datetime.now()
     remain = (due - now).total_seconds()
     if remain > 0:
         print(
-            f"[延时评论] 发布后等待 {delay} 分钟再评论"
+            f"[延时评论] 发布后等待 {delay} 分钟再按标题评论"
             f"（约到 {due.strftime('%H:%M:%S')}，剩余 {remain:.0f} 秒）…"
         )
-        # 分段睡，便于看日志
         end = time.time() + remain
         while True:
             left = end - time.time()
@@ -167,45 +166,41 @@ def run_comment_after_publish(
                 break
             time.sleep(min(30.0, left))
     else:
-        print("[延时评论] 等待已过，立即尝试评论")
+        print("[延时评论] 等待已过，立即按标题尝试评论")
 
-    # 等待后再解析一次（长文审核出链 / 微头条列表出链）
-    urls = collect_front_urls_from_result(result, article_dir=article_dir)
-    if prefer_wtt_refresh or not urls:
-        refreshed = _try_refresh_wtt_url(profile)
-        if refreshed:
-            urls = collect_front_urls_from_result(
-                {"url": refreshed, **(result or {})},
-                article_dir=article_dir,
-            )
+    # 等待后再取一次标题（目录可能刚写完 long_publish）
+    targets = collect_title_targets(
+        result, article_dir=article_dir, prefer_wtt=prefer_wtt_refresh
+    )
+    summary["titles"] = [f"{t['kind']}:{t['title'][:40]}" for t in targets]
 
-    if not urls:
+    if not targets:
         summary["skipped"] = True
         summary["message"] = (
-            "延时后仍无前台作品链接，已跳过评论。"
-            "可稍后：toutiao comment post --url <前台链接>"
+            "没有可用于定位的标题/正文片段，已跳过评论。"
+            "请确认文章包标题或微头条正文。"
         )
         print(f"[延时评论] {summary['message']}")
         return summary
 
-    summary["urls"] = list(urls)
-    print(f"[延时评论] 准备评论 {len(urls)} 个链接…")
-    for u in urls:
-        print(f"  · {u}")
+    print(f"[延时评论] 准备按标题评论 {len(targets)} 个作品…")
+    for t in targets:
+        kind = "长文" if t["kind"] == "long" else "微头条"
+        print(f"  · [{kind}] {t['title'][:60]}")
 
     try:
         pub = CommentPublisher(profile_dir=profile)
-        out = pub.post_many(
-            urls=urls,
+        out = pub.post_by_titles(
+            targets=targets,
             text=body,
             pin=pin,
             keep_browser_open=False,
-            sort_urls=False,
             stop_on_fatal=False,
         )
         summary["ok"] = bool(out.get("ok"))
         summary["message"] = str(out.get("message") or "")
         summary["items"] = out.get("items") or []
+        summary["urls"] = out.get("urls") or []
         summary["comment_batch"] = out
         print(f"[延时评论] {summary['message']}")
     except Exception as e:

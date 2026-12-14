@@ -172,30 +172,15 @@ class ToutiaoPublisher:
                 self._publish_article(page)
                 page.wait_for_timeout(3000)
                 self._shot(page, "published")
-                wait_s = S.POST_PUBLISH_WAIT_MS / 1000
-                print(f"长文已提交，等待审核/列表刷新 {wait_s:.0f} 秒后再抓取链接…")
-                page.wait_for_timeout(S.POST_PUBLISH_WAIT_MS)
-                article_url = self._resolve_published_article_url(page, payload.title)
-                if not article_url and payload.keep_browser_open:
-                    print("未能自动抓取长文链接。可在浏览器复制文章链接后粘贴到下方（直接回车跳过）：")
-                    try:
-                        pasted = input("> 长文 URL: ").strip()
-                    except EOFError:
-                        pasted = ""
-                    if pasted.startswith("http"):
-                        article_url = pasted
+                # 发布时不抓前台链接（审核中易误抓）；延时评论按标题定位
                 result = {
                     "ok": True,
                     "mode": "publish",
                     "account": account,
                     "title": payload.title,
-                    "url": article_url or page.url,
-                    "article_url": article_url,
-                    "message": (
-                        "已发布；已解析长文链接"
-                        if article_url
-                        else "已尝试发布，但未自动拿到文章链接；可用 toutiao long mark --url 补写"
-                    ),
+                    "url": None,
+                    "article_url": None,
+                    "message": "已发布（不抓取前台链接；延时评论按标题定位）",
                 }
 
             if payload.keep_browser_open:
@@ -210,23 +195,90 @@ class ToutiaoPublisher:
             return None
         return u.split("#")[0].split("?")[0].rstrip("/") + "/"
 
-    def _resolve_published_article_url(self, page: Page, title: str) -> Optional[str]:
-        """发布后尽量拿到前台可分享长文链接（拒绝 mp 预览页）。"""
-        # 1) 当前页可见的前台链接
+    def _title_match_key(self, title: str) -> str:
+        want = (title or "").strip()
+        if not want:
+            return ""
+        return want[: min(16, len(want))]
+
+    def _extract_public_url_in_title_row(self, page: Page, title: str) -> Optional[str]:
+        """只在标题匹配的作品行内取前台链；绝不扫全页第一个链接。"""
         found = page.evaluate(
-            """() => {
-              const anchors = Array.from(document.querySelectorAll('a[href]'));
-              for (const a of anchors) {
-                const h = a.href || '';
-                if (/mp\\.toutiao\\.com/i.test(h)) continue;
-                if (/toutiao\\.com\\/(article|item)\\/\\d+/i.test(h)) return h;
-                if (/toutiao\\.com\\/i\\d+/i.test(h)) return h;
-                if (/toutiao\\.com\\/a\\d+/i.test(h)) return h;
+            """({ title }) => {
+              const want = (title || '').trim();
+              const key = want.slice(0, Math.min(16, want.length));
+              if (!key) return null;
+              const isPublic = (h) => {
+                if (!h || /mp\\.toutiao\\.com/i.test(h)) return false;
+                return /toutiao\\.com\\/(article|item)\\/\\d+/i.test(h)
+                  || /toutiao\\.com\\/i\\d+/i.test(h)
+                  || /toutiao\\.com\\/a\\d+/i.test(h);
+              };
+              const blocks = Array.from(document.querySelectorAll('div, li, tr, section, article'));
+              let best = null;
+              let bestLen = 1e9;
+              for (const el of blocks) {
+                const text = (el.innerText || '').replace(/\\s+/g, ' ').trim();
+                if (!text.includes(key)) continue;
+                if (text.length < 20 || text.length > 900) continue;
+                // 优先更小的行块，避免整页容器
+                if (text.length >= bestLen) continue;
+                const anchors = Array.from(el.querySelectorAll('a[href]'));
+                const hrefs = anchors.map(a => a.href || '').filter(isPublic);
+                if (!hrefs.length) continue;
+                best = hrefs[0];
+                bestLen = text.length;
               }
-              return null;
-            }"""
+              return best;
+            }""",
+            {"title": title},
         )
-        normalized = self._normalize_public_url(found)
+        return self._normalize_public_url(found)
+
+    def _row_status_for_title(self, page: Page, title: str) -> Optional[dict]:
+        return page.evaluate(
+            """({ title }) => {
+              const want = (title || '').trim();
+              const key = want.slice(0, Math.min(16, want.length));
+              if (!key) return null;
+              const blocks = Array.from(document.querySelectorAll('div, li, tr, section, article'));
+              let best = null;
+              let bestLen = 1e9;
+              for (const el of blocks) {
+                const text = (el.innerText || '').replace(/\\s+/g, ' ').trim();
+                if (!text.includes(key)) continue;
+                if (text.length < 20 || text.length > 900) continue;
+                if (!(text.includes('修改') || text.includes('更多') || text.includes('删除')
+                      || text.includes('审核中') || text.includes('已发布'))) continue;
+                if (text.length >= bestLen) continue;
+                best = {
+                  text: text.slice(0, 240),
+                  reviewing: text.includes('审核中'),
+                  published: text.includes('已发布'),
+                };
+                bestLen = text.length;
+              }
+              return best;
+            }""",
+            {"title": title},
+        )
+
+    def resolve_article_url_by_title(self, page: Page, title: str) -> Optional[str]:
+        """公开入口：按标题从作品管理解析前台长文链接。"""
+        return self._resolve_published_article_url(page, title)
+
+    def _resolve_published_article_url(self, page: Page, title: str) -> Optional[str]:
+        """发布后尽量拿到前台可分享长文链接（拒绝 mp 预览页）。
+
+        必须按标题落在对应作品行内取链；禁止取页面上第一个 toutiao 链接
+        （审核中时旧作/推荐位的链很容易被误当成刚发的长文）。
+        """
+        key = self._title_match_key(title)
+        if not key:
+            return None
+
+        # 1) 当前页：仅标题附近/同行的前台链
+        normalized = self._extract_public_url_in_title_row(page, title)
         if normalized:
             return normalized
 
@@ -234,66 +286,49 @@ class ToutiaoPublisher:
         try:
             safe_goto(page, S.GRAPHIC_MANAGE_URL)
             page.wait_for_timeout(3500)
-            # 切到文章页签
-            for tab in ("文章",):
-                loc = page.locator(f"text={tab}")
-                for i in range(min(loc.count(), 6)):
-                    try:
-                        if loc.nth(i).is_visible():
-                            loc.nth(i).click(timeout=1200)
-                            page.wait_for_timeout(800)
-                            break
-                    except Exception:
-                        continue
+            # 切到文章页签（避开左侧导航误点）
+            page.evaluate(
+                """() => {
+                  const nodes = Array.from(document.querySelectorAll('a, div, span, button'));
+                  for (const el of nodes) {
+                    const t = (el.innerText || '').trim();
+                    if (t !== '文章') continue;
+                    const r = el.getBoundingClientRect();
+                    if (r.left < 180) continue;
+                    if (r.top > 260) continue;
+                    el.click();
+                    return true;
+                  }
+                  return false;
+                }"""
+            )
+            page.wait_for_timeout(1000)
 
             # 审核中则多刷几次列表
-            for round_i in range(4):
+            for round_i in range(6):
                 self._shot(page, f"graphic_manage_for_url_{round_i}")
-                status = page.evaluate(
-                    """({ title }) => {
-                      const want = (title || '').trim();
-                      const key = want.slice(0, Math.min(12, want.length));
-                      const blocks = Array.from(document.querySelectorAll('div, li, tr, section'));
-                      for (const el of blocks) {
-                        const text = (el.innerText || '').replace(/\\s+/g, ' ').trim();
-                        if (!key || !text.includes(key)) continue;
-                        if (text.length > 800) continue;
-                        return {
-                          text: text.slice(0, 200),
-                          reviewing: text.includes('审核中'),
-                          published: text.includes('已发布'),
-                        };
-                      }
-                      return null;
-                    }""",
-                    {"title": title},
-                )
-                # 页面上的前台链
-                found = page.evaluate(
-                    """() => {
-                      const anchors = Array.from(document.querySelectorAll('a[href]'));
-                      for (const a of anchors) {
-                        const h = a.href || '';
-                        if (/mp\\.toutiao\\.com/i.test(h)) continue;
-                        if (/toutiao\\.com\\/(article|item)\\/\\d+/i.test(h)) return h;
-                        if (/toutiao\\.com\\/i\\d+/i.test(h)) return h;
-                      }
-                      return null;
-                    }"""
-                )
-                normalized = self._normalize_public_url(found)
+                status = self._row_status_for_title(page, title)
+
+                # 只在标题行内取链
+                normalized = self._extract_public_url_in_title_row(page, title)
                 if normalized:
                     return normalized
 
-                # 点「更多」尝试复制链接
+                # 点「更多」尝试复制链接（审核中通常无此入口）
                 copied = self._try_copy_share_link(page, title)
                 normalized = self._normalize_public_url(copied)
                 if normalized:
                     return normalized
 
-                if status and status.get("reviewing") and round_i < 3:
+                if status and status.get("reviewing") and round_i < 5:
                     print("长文仍在审核中，稍后重试抓取前台链接…")
                     page.wait_for_timeout(8000)
+                    page.reload(wait_until="domcontentloaded")
+                    page.wait_for_timeout(2500)
+                    continue
+                if not status and round_i < 3:
+                    print("作品管理尚未出现该标题，稍后重试…")
+                    page.wait_for_timeout(5000)
                     page.reload(wait_until="domcontentloaded")
                     page.wait_for_timeout(2500)
                     continue
@@ -349,19 +384,41 @@ class ToutiaoPublisher:
                     return str(clip).strip()
             except Exception:
                 pass
-            # 弹层里的 input/链接
+            # 仅弹层/可见浮层内的 input/链接（禁止扫全页首个链）
             found = page.evaluate(
                 """() => {
+                  const isPublic = (h) => {
+                    if (!h || /mp\\.toutiao\\.com/i.test(h)) return false;
+                    return /toutiao\\.com\\/(article|item)\\/\\d+/i.test(h)
+                      || /toutiao\\.com\\/i\\d+/i.test(h)
+                      || /toutiao\\.com\\/a\\d+/i.test(h);
+                  };
+                  const roots = Array.from(document.querySelectorAll(
+                    '[role="dialog"], [class*="modal"], [class*="popup"], [class*="Popover"], [class*="dropdown"], [class*="menu"]'
+                  )).filter(el => {
+                    const r = el.getBoundingClientRect();
+                    return r.width > 40 && r.height > 20;
+                  });
+                  const scopes = roots.length ? roots : [];
+                  for (const root of scopes) {
+                    const inputs = Array.from(root.querySelectorAll('input, textarea'));
+                    for (const el of inputs) {
+                      const v = (el.value || '').trim();
+                      if (isPublic(v)) return v;
+                    }
+                    const anchors = Array.from(root.querySelectorAll('a[href]'));
+                    for (const a of anchors) {
+                      if (isPublic(a.href || '')) return a.href;
+                    }
+                  }
+                  // 无明确弹层时：只认当前可见、靠近「复制」文案的 input
                   const inputs = Array.from(document.querySelectorAll('input, textarea'));
                   for (const el of inputs) {
                     const v = (el.value || '').trim();
-                    if (/toutiao\\.com\\/(article|item)\\/\\d+/i.test(v)) return v;
-                  }
-                  const anchors = Array.from(document.querySelectorAll('a[href]'));
-                  for (const a of anchors) {
-                    const h = a.href || '';
-                    if (/mp\\.toutiao\\.com/i.test(h)) continue;
-                    if (/toutiao\\.com\\/(article|item)\\/\\d+/i.test(h)) return h;
+                    if (isPublic(v)) {
+                      const r = el.getBoundingClientRect();
+                      if (r.width > 40 && r.height > 10) return v;
+                    }
                   }
                   return null;
                 }"""

@@ -11,6 +11,8 @@ from pathlib import Path
 from douyin_publisher.browser import launch_browser
 from douyin_publisher.commenter import (
     NOTE_URL_TMPL,
+    cleanup_windows_comment_task,
+    comment_already_attempted,
     post_comment,
     register_windows_comment_task,
     resolve_aweme_id_from_manage,
@@ -107,7 +109,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_comment.add_argument(
         "--force",
         action="store_true",
-        help="忽略 comment_at，立即尝试发评论",
+        help="忽略 comment_at 立即尝试（不会重试已成功/失败的篇目）",
     )
     p_comment.add_argument(
         "--wait",
@@ -119,7 +121,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 async def _plan_auto_comment(session, st: PostState, pack, cfg: AppConfig) -> None:
-    """提交成功后：写入评论计划、解析作品 ID、注册 Windows 计划任务。"""
+    """提交成功后：写入评论计划、解析作品 ID、注册 Windows 计划任务。
+
+    作品 ID 必须在发布阶段尽量拿到并写入 state；没有 ID 则不注册计划任务，
+    避免到点空跑后再人工补发。
+    """
     if pack.scheduled_at is None:
         return
     schedule_comment_fields(st, pack.scheduled_at, cfg)
@@ -128,22 +134,36 @@ async def _plan_auto_comment(session, st: PostState, pack, cfg: AppConfig) -> No
         return
 
     if not st.content_id:
-        try:
-            aweme_id = await resolve_aweme_id_from_manage(session, pack.title)
-            if aweme_id:
-                st.content_id = aweme_id
-                st.note_url = NOTE_URL_TMPL.format(aweme_id=aweme_id)
-                print(f"{pack.post_id}: 已解析作品 ID {aweme_id}")
-            else:
-                print(f"{pack.post_id}: 暂未解析到作品 ID，到点评论时会再试")
-        except Exception as exc:  # noqa: BLE001
-            print(f"{pack.post_id}: 解析作品 ID 失败: {exc}")
+        last_err = ""
+        for attempt in range(1, 4):
+            try:
+                print(f"{pack.post_id}: 解析作品 ID（第 {attempt}/3 次）…")
+                aweme_id = await resolve_aweme_id_from_manage(session, pack.title)
+                if aweme_id:
+                    st.content_id = aweme_id
+                    st.note_url = NOTE_URL_TMPL.format(aweme_id=aweme_id)
+                    print(f"{pack.post_id}: 已解析作品 ID {aweme_id}")
+                    break
+                last_err = "未匹配到 ID"
+            except Exception as exc:  # noqa: BLE001
+                last_err = str(exc)
+                print(f"{pack.post_id}: 解析作品 ID 失败: {exc}")
+            await asyncio.sleep(2)
+
+        if not st.content_id:
+            print(
+                f"{pack.post_id}: 警告 — 未能解析作品 ID（{last_err}），"
+                "本次不注册自动评论任务，避免空跑；请发布后在作品管理确认后再处理。"
+            )
+            st.comment_status = "failed"
+            st.comment_error = f"发布后未能解析作品 ID: {last_err}"
+            st.commented_at = datetime.now().isoformat(timespec="seconds")
+            return
 
     if st.comment_at:
         print(f"{pack.post_id}: 计划评论时间 {st.comment_at}")
-        print(f"  手动执行: python -m douyin_publisher comment --date {pack.content_date} --posts {pack.post_id}")
 
-    if cfg.auto_comment_register_os_task and st.comment_at:
+    if cfg.auto_comment_register_os_task and st.comment_at and st.content_id:
         ok, msg = register_windows_comment_task(
             content_date=pack.content_date,
             post_id=pack.post_id,
@@ -153,6 +173,8 @@ async def _plan_auto_comment(session, st: PostState, pack, cfg: AppConfig) -> No
         print(f"{pack.post_id}: {msg}")
         if ok:
             st.comment_task_name = f"douyin-comment-{pack.content_date}-{pack.post_id}"
+    elif not st.content_id:
+        print(f"{pack.post_id}: 无作品 ID，跳过注册计划任务")
 
 
 def _prepare_batch(args: argparse.Namespace, cfg: AppConfig):
@@ -356,9 +378,41 @@ async def _async_publish(args: argparse.Namespace, cfg: AppConfig) -> int:
                     result.errors.append(outcome.message)
                     if outcome.status == "needs_manual_check":
                         result.needs_manual = True
+                        exit_code = EXIT_PUBLISH
+                        # 短信验证未完成等：先看管理页是否其实已提交
+                        if not dry_run:
+                            already = await title_already_scheduled(
+                                session, pack.title, cfg.expect_status
+                            )
+                            if already:
+                                st.status = "submitted"
+                                st.error = None
+                                result.submit_result = "管理页已确认存在，视为已提交"
+                                result.needs_manual = False
+                                await _plan_auto_comment(session, st, pack, cfg)
+                            elif not args.continue_on_error:
+                                batch.upsert(st)
+                                save_state(cfg.state_dir, batch)
+                                results.append(result)
+                                print(
+                                    f"{pack.post_id} 需人工处理（{outcome.message}），已停止后续篇目。"
+                                    "完成浏览器验证后可重跑 publish；或加 --continue-on-error。"
+                                )
+                                for rest in packs[idx + 1 :]:
+                                    results.append(
+                                        PostResult(
+                                            post_id=rest.post_id,
+                                            title=rest.title,
+                                            scheduled_at=format_scheduled_at(rest.scheduled_at)
+                                            if rest.scheduled_at
+                                            else None,
+                                            validation="通过",
+                                            submit_result="未处理",
+                                        )
+                                    )
+                                break
                     else:
                         exit_code = EXIT_PUBLISH
-                        # 单次重试：先查管理页再决定
                         if st.retries <= 1 and not dry_run:
                             already = await title_already_scheduled(
                                 session, pack.title, cfg.expect_status
@@ -366,42 +420,38 @@ async def _async_publish(args: argparse.Namespace, cfg: AppConfig) -> int:
                             if already:
                                 st.status = "submitted"
                                 result.submit_result = "失败后核对发现已提交"
-                            elif args.continue_on_error or st.retries < 1:
-                                pass
-                            else:
+                                await _plan_auto_comment(session, st, pack, cfg)
+                            elif not args.continue_on_error:
                                 batch.upsert(st)
                                 save_state(cfg.state_dir, batch)
                                 results.append(result)
-                                if not args.continue_on_error:
-                                    print(f"{pack.post_id} 失败，停止后续篇目。")
-                                    break
+                                print(f"{pack.post_id} 失败，停止后续篇目。可用 --continue-on-error 继续。")
+                                for rest in packs[idx + 1 :]:
+                                    results.append(
+                                        PostResult(
+                                            post_id=rest.post_id,
+                                            title=rest.title,
+                                            scheduled_at=format_scheduled_at(rest.scheduled_at)
+                                            if rest.scheduled_at
+                                            else None,
+                                            validation="通过",
+                                            submit_result="未处理",
+                                        )
+                                    )
+                                break
 
                 batch.upsert(st)
                 save_state(cfg.state_dir, batch)
                 results.append(result)
 
                 if (
-                    not outcome.ok
-                    and outcome.status == "failed"
-                    and not args.continue_on_error
+                    idx < len(packs) - 1
                     and not dry_run
+                    and st.status not in {"failed", "needs_manual_check"}
                 ):
-                    print(f"{pack.post_id} 失败，停止后续篇目。可用 --continue-on-error 继续。")
-                    # 标记未处理篇目
-                    for rest in packs[idx + 1 :]:
-                        results.append(
-                            PostResult(
-                                post_id=rest.post_id,
-                                title=rest.title,
-                                scheduled_at=format_scheduled_at(rest.scheduled_at) if rest.scheduled_at else None,
-                                validation="通过",
-                                submit_result="未处理",
-                            )
-                        )
-                    break
-
-                if idx < len(packs) - 1 and not dry_run:
-                    print("篇目间隔停顿中……")
+                    print(
+                        f"篇目间隔停顿 {cfg.post_pause_min}–{cfg.post_pause_max} 秒……"
+                    )
                     await pause_between_posts(cfg)
 
     except LoginRequiredError as exc:
@@ -497,7 +547,7 @@ async def _async_comment(args: argparse.Namespace, cfg: AppConfig) -> int:
         post_ids = [p.post_id for p in packs]
 
     if not cfg.auto_comment_enabled and not args.force:
-        print("auto_comment.enabled=false，已跳过。可用 --force 仍尝试发送。")
+        print("auto_comment.enabled=false，已跳过。")
         return EXIT_OK
 
     logger = create_run_logger(cfg.logs_dir, args.date)
@@ -511,8 +561,12 @@ async def _async_comment(args: argparse.Namespace, cfg: AppConfig) -> int:
                 if not st:
                     print(f"状态中无 {post_id}，跳过")
                     continue
-                if st.comment_status == "posted" and not args.force:
-                    print(f"{post_id}: 已评论，跳过")
+                # 成功或失败都只执行一次，只保留结果
+                if comment_already_attempted(st):
+                    print(
+                        f"{post_id}: 已执行过评论（{st.comment_status}），跳过"
+                        + (f" — {st.comment_error}" if st.comment_error else "")
+                    )
                     continue
 
                 text = st.comment_text or cfg.auto_comment_text
@@ -526,15 +580,27 @@ async def _async_comment(args: argparse.Namespace, cfg: AppConfig) -> int:
                             print(f"{post_id}: 未到评论时间 {st.comment_at}（可用 --wait / --force）")
                             continue
 
+                def _finish_attempt(status: str, error: str | None = None) -> None:
+                    st.comment_status = status  # type: ignore[assignment]
+                    st.commented_at = datetime.now().isoformat(timespec="seconds")
+                    st.comment_error = error
+                    _, clean_msg = cleanup_windows_comment_task(
+                        content_date=args.date,
+                        post_id=post_id,
+                        project_root=PROJECT_ROOT,
+                        task_name=st.comment_task_name,
+                    )
+                    st.comment_task_name = None
+                    print(f"{post_id}: {clean_msg}")
+                    batch.upsert(st)
+                    save_state(cfg.state_dir, batch)
+
                 if not st.content_id:
                     print(f"{post_id}: 解析作品 ID…")
                     aweme_id = await resolve_aweme_id_from_manage(session, st.title)
                     if not aweme_id:
-                        st.comment_status = "failed"
-                        st.comment_error = "无法解析作品 ID"
-                        batch.upsert(st)
-                        save_state(cfg.state_dir, batch)
-                        print(f"{post_id}: 无法解析作品 ID")
+                        print(f"{post_id}: 无法解析作品 ID（记为失败，不再重试）")
+                        _finish_attempt("failed", "无法解析作品 ID")
                         exit_code = EXIT_PUBLISH
                         continue
                     st.content_id = aweme_id
@@ -549,17 +615,12 @@ async def _async_comment(args: argparse.Namespace, cfg: AppConfig) -> int:
                     post_id=post_id,
                 )
                 if outcome.ok:
-                    st.comment_status = "posted"
-                    st.commented_at = datetime.now().isoformat(timespec="seconds")
-                    st.comment_error = None
                     print(f"{post_id}: {outcome.message}")
+                    _finish_attempt("posted")
                 else:
-                    st.comment_status = "failed"
-                    st.comment_error = outcome.message
-                    print(f"{post_id}: 评论失败 — {outcome.message}")
+                    print(f"{post_id}: 评论失败 — {outcome.message}（记为失败，不再重试）")
+                    _finish_attempt("failed", outcome.message)
                     exit_code = EXIT_PUBLISH
-                batch.upsert(st)
-                save_state(cfg.state_dir, batch)
     except LoginRequiredError as exc:
         print(str(exc))
         return EXIT_LOGIN

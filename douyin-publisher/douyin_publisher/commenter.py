@@ -42,12 +42,14 @@ def schedule_comment_fields(
     scheduled_at: datetime,
     cfg: AppConfig,
 ) -> PostState:
-    """写入评论计划到状态（幂等：已 posted 不改）。"""
+    """写入评论计划到状态（幂等：已尝试过的 posted/failed 不改、不重排）。"""
     if not cfg.auto_comment_enabled:
-        st.comment_status = "skipped"
-        st.comment_text = ""
+        if st.comment_status not in ("posted", "failed"):
+            st.comment_status = "skipped"
+            st.comment_text = ""
         return st
-    if st.comment_status == "posted":
+    # 无论成功失败，评论只执行一次
+    if st.comment_status in ("posted", "failed"):
         return st
     comment_at = compute_comment_at(scheduled_at, cfg.auto_comment_delay_minutes)
     st.comment_text = cfg.auto_comment_text
@@ -57,52 +59,148 @@ def schedule_comment_fields(
     return st
 
 
+def comment_already_attempted(st: PostState) -> bool:
+    return st.comment_status in ("posted", "failed")
+
+
+def _extract_aweme_id(text: str) -> str | None:
+    if not text:
+        return None
+    for pattern in (MID_RE, AWEME_ID_RE, re.compile(r"work-detail/(\d{15,25})"), re.compile(r"item_id=(\d{15,25})"), re.compile(r"aweme_id[=\":]+(\d{15,25})")):
+        m = pattern.search(text)
+        if m:
+            return m.group(1)
+    return None
+
+
 async def resolve_aweme_id_from_manage(
     session: BrowserSession,
     title: str,
 ) -> str | None:
-    """从作品管理页进入编辑页，解析 mid / aweme_id。"""
-    page = session.page
-    await goto(page, "https://creator.douyin.com/creator-micro/content/manage")
-    search = page.locator('input[placeholder*="搜索作品"]').first
-    if await search.count():
-        await search.fill(title)
-        await page.keyboard.press("Enter")
-        await page.wait_for_timeout(2500)
+    """从作品管理页解析 aweme_id / mid。
 
-    # 优先点「编辑作品」
-    edit = page.get_by_text("编辑作品", exact=True)
-    if await edit.count():
+    管理页标题常被截断，全文搜索易失败，因此用短关键词；并监听接口响应。
+    """
+    page = session.page
+    captured: list[str] = []
+
+    def _on_response(resp) -> None:
         try:
-            await edit.first.click(timeout=5000)
-            await page.wait_for_timeout(2500)
+            url = resp.url or ""
+            aid = _extract_aweme_id(url)
+            if aid:
+                captured.append(aid)
         except Exception:  # noqa: BLE001
             pass
 
-    url = page.url or ""
-    m = MID_RE.search(url) or AWEME_ID_RE.search(url)
-    if m:
-        return m.group(1)
+    page.on("response", _on_response)
+    try:
+        await goto(page, "https://creator.douyin.com/creator-micro/content/manage")
+        await page.wait_for_timeout(1500)
 
-    # 尝试复制链接 / 页面内链接
-    hrefs = await page.eval_on_selector_all(
-        "a[href*='/note/'], a[href*='/video/'], a[href*='mid=']",
-        "els => els.map(e => e.href)",
-    )
-    for href in hrefs or []:
-        m = MID_RE.search(href) or AWEME_ID_RE.search(href)
-        if m:
-            return m.group(1)
+        # 切到「全部」避免筛掉定时作品
+        for tab in ("全部", "图文", "作品"):
+            try:
+                loc = page.get_by_text(tab, exact=True)
+                if await loc.count() and await loc.first.is_visible():
+                    await loc.first.click(timeout=2000)
+                    await page.wait_for_timeout(800)
+                    break
+            except Exception:  # noqa: BLE001
+                continue
 
-    body = await page.inner_text("body")
-    # 作品详情路径
-    m = re.search(r"work-detail/(\d{15,25})", page.url or "")
-    if m:
-        return m.group(1)
-    m = re.search(r"/note/(\d{15,25})", body)
-    if m:
-        return m.group(1)
-    return None
+        # 用标题前 8～12 字搜索（与人工在管理页搜索习惯一致）
+        keywords = []
+        t = (title or "").strip()
+        if len(t) >= 8:
+            keywords.append(t[:8])
+        if len(t) >= 12:
+            keywords.append(t[:12])
+        keywords.append(t)
+        # 去重保序
+        seen_kw: set[str] = set()
+        keywords = [k for k in keywords if k and not (k in seen_kw or seen_kw.add(k))]
+
+        search = page.locator('input[placeholder*="搜索作品"]').first
+        for kw in keywords:
+            if await search.count():
+                await search.fill("")
+                await search.fill(kw)
+                await page.keyboard.press("Enter")
+                await page.wait_for_timeout(2500)
+
+            # 点「编辑作品」拿 mid=
+            edit = page.get_by_text("编辑作品", exact=True)
+            if await edit.count():
+                try:
+                    await edit.first.click(timeout=5000)
+                    await page.wait_for_timeout(2500)
+                    aid = _extract_aweme_id(page.url or "")
+                    if aid:
+                        return aid
+                    await page.go_back(wait_until="domcontentloaded")
+                    await page.wait_for_timeout(1000)
+                except Exception:  # noqa: BLE001
+                    pass
+
+            # 点「数据」/详情类入口
+            for label in ("数据", "查看数据", "详情", "作品详情"):
+                try:
+                    loc = page.get_by_text(label, exact=True)
+                    if await loc.count() and await loc.first.is_visible():
+                        await loc.first.click(timeout=3000)
+                        await page.wait_for_timeout(2000)
+                        aid = _extract_aweme_id(page.url or "")
+                        if aid:
+                            return aid
+                        await page.go_back(wait_until="domcontentloaded")
+                        await page.wait_for_timeout(800)
+                        break
+                except Exception:  # noqa: BLE001
+                    continue
+
+            # 页面链接
+            try:
+                hrefs = await page.eval_on_selector_all(
+                    "a[href]",
+                    "els => els.map(e => e.href).filter(Boolean)",
+                )
+            except Exception:  # noqa: BLE001
+                hrefs = []
+            for href in hrefs or []:
+                aid = _extract_aweme_id(href)
+                if aid:
+                    return aid
+
+            # 点击标题文本本身
+            try:
+                title_node = page.locator(f'text={kw}').first
+                if await title_node.count():
+                    await title_node.click(timeout=3000)
+                    await page.wait_for_timeout(2000)
+                    aid = _extract_aweme_id(page.url or "")
+                    if aid:
+                        return aid
+            except Exception:  # noqa: BLE001
+                pass
+
+            if captured:
+                return captured[0]
+
+        # 最后扫一遍当前页 HTML
+        try:
+            html = await page.content()
+            aid = _extract_aweme_id(html)
+            if aid:
+                return aid
+        except Exception:  # noqa: BLE001
+            pass
+        return captured[0] if captured else None
+    finally:
+        try:
+            page.remove_listener("response", _on_response)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 async def _post_comment_via_api(page, aweme_id: str, text: str) -> tuple[bool, str]:
@@ -237,6 +335,15 @@ async def post_comment(
         return CommentOutcome(False, "failed", str(exc), aweme_id)
 
 
+def _resolve_python_exe(project_root: Path, python_exe: str | None = None) -> str:
+    if python_exe:
+        return python_exe
+    venv_py = project_root / ".venv" / "Scripts" / "python.exe"
+    if venv_py.is_file():
+        return str(venv_py)
+    return sys.executable
+
+
 def register_windows_comment_task(
     *,
     content_date: str,
@@ -249,54 +356,113 @@ def register_windows_comment_task(
     if sys.platform != "win32":
         return False, "非 Windows，跳过系统计划任务"
     comment_at = ensure_tz(comment_at)
-    # 若时间已过，不注册
     if comment_at <= now_shanghai():
         return False, "评论时间已过，请直接运行 comment 命令"
 
-    py = python_exe or sys.executable
+    py = _resolve_python_exe(project_root, python_exe)
     task_name = f"douyin-comment-{content_date}-{post_id}"
-    # schtasks /ST 用本地时间 HH:mm，/SD 用地区格式；用 ISO 风格在中文 Windows 上不稳定
-    # 改用 /SC ONCE 配合 /ST /SD，并额外写一个 .cmd 包装
     scripts_dir = project_root / "scripts"
+    logs_dir = project_root / "logs"
     scripts_dir.mkdir(parents=True, exist_ok=True)
+    logs_dir.mkdir(parents=True, exist_ok=True)
+
     cmd_path = scripts_dir / f"comment-{content_date}-{post_id}.cmd"
+    log_path = logs_dir / f"comment-task-{content_date}-{post_id}.log"
+    # 写日志，避免计划任务静默失败后无从排查；优先用项目 venv
     cmd_body = (
         f'@echo off\r\n'
+        f'chcp 65001 >nul\r\n'
         f'cd /d "{project_root}"\r\n'
-        f'"{py}" -m douyin_publisher comment --date {content_date} --posts {post_id} --force\r\n'
+        f'echo ===== %date% %time% start {post_id} =====>> "{log_path}"\r\n'
+        f'"{py}" -m douyin_publisher comment --date {content_date} --posts {post_id} --force >> "{log_path}" 2>&1\r\n'
+        f'echo exit=%ERRORLEVEL%>> "{log_path}"\r\n'
+        f'echo ===== %date% %time% end {post_id} =====>> "{log_path}"\r\n'
     )
     cmd_path.write_text(cmd_body, encoding="gbk", errors="replace")
 
     st = comment_at.strftime("%H:%M")
     sd = comment_at.strftime("%Y/%m/%d")
-    # /F 覆盖同名任务
+    # /IT：仅在用户登录时运行（评论需要有头浏览器）
+    # /TR 用 cmd /c 包一层，路径含空格更稳
+    tr = f'cmd /c ""{cmd_path}""'
     create = [
         "schtasks",
         "/Create",
         "/TN",
         task_name,
         "/TR",
-        str(cmd_path),
+        tr,
         "/SC",
         "ONCE",
         "/ST",
         st,
         "/SD",
         sd,
+        "/IT",
         "/F",
     ]
     try:
         proc = subprocess.run(create, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if proc.returncode != 0:
-            # 部分系统 SD 要 MM/DD/YYYY
-            sd_us = comment_at.strftime("%m/%d/%Y")
-            create[-1] = sd_us
+            create[create.index("/SD") + 1] = comment_at.strftime("%m/%d/%Y")
             proc = subprocess.run(create, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if proc.returncode != 0:
             return False, (proc.stdout or "") + (proc.stderr or "")
-        return True, f"已注册计划任务 {task_name} @ {format_scheduled_at(comment_at)}"
+        return True, (
+            f"已注册计划任务 {task_name} @ {format_scheduled_at(comment_at)} "
+            f"（需保持 Windows 已登录；日志 {log_path.name}）"
+        )
     except Exception as exc:  # noqa: BLE001
         return False, str(exc)
+
+
+def cleanup_windows_comment_task(
+    *,
+    content_date: str,
+    post_id: str,
+    project_root: Path,
+    task_name: str | None = None,
+) -> tuple[bool, str]:
+    """评论成功后删除 Windows 计划任务与对应 .cmd 脚本。"""
+    name = task_name or f"douyin-comment-{content_date}-{post_id}"
+    notes: list[str] = []
+    ok = True
+
+    if sys.platform == "win32":
+        try:
+            proc = subprocess.run(
+                ["schtasks", "/Delete", "/TN", name, "/F"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            if proc.returncode == 0:
+                notes.append(f"已删除计划任务 {name}")
+            else:
+                msg = ((proc.stdout or "") + (proc.stderr or "")).strip()
+                # 任务不存在不算失败
+                if "不存在" in msg or "cannot find" in msg.lower() or "ERROR: The system cannot find" in msg:
+                    notes.append(f"计划任务不存在，跳过: {name}")
+                else:
+                    ok = False
+                    notes.append(f"删除计划任务失败: {msg or proc.returncode}")
+        except Exception as exc:  # noqa: BLE001
+            ok = False
+            notes.append(f"删除计划任务异常: {exc}")
+    else:
+        notes.append("非 Windows，跳过删除计划任务")
+
+    cmd_path = project_root / "scripts" / f"comment-{content_date}-{post_id}.cmd"
+    try:
+        if cmd_path.exists():
+            cmd_path.unlink()
+            notes.append(f"已删除脚本 {cmd_path.name}")
+    except Exception as exc:  # noqa: BLE001
+        ok = False
+        notes.append(f"删除脚本失败: {exc}")
+
+    return ok, "；".join(notes)
 
 
 async def wait_until(dt: datetime, *, poll_seconds: int = 30) -> None:

@@ -208,18 +208,41 @@ async def _wait_upload_done(page: Page, expected: int, timeout_ms: int = 180000)
     return False
 
 
-async def _click_publish(page: Page) -> bool:
+async def _click_publish(page: Page, session: BrowserSession, cfg: AppConfig) -> tuple[bool, str]:
+    """点击发布；若弹出短信/滑块验证则等待人工完成后再判断是否跳转成功。"""
     btn = page.get_by_role("button", name="发布", exact=True)
     if not await btn.count():
         btn = page.locator(sel.PUBLISH_BUTTON).first
     await btn.first.click()
-    try:
-        await page.wait_for_url("**/creator-micro/content/manage**", timeout=20000)
-        return True
-    except Exception:  # noqa: BLE001
-        # 可能仍在当前页有提示
-        await page.wait_for_timeout(2000)
-        return "manage" in (page.url or "")
+    await page.wait_for_timeout(1500)
+
+    # 点发布后常见：短信验证挡在跳转前
+    if await session.detect_human_verify():
+        print("点击发布后触发安全验证，请输入短信验证码并点「验证」……")
+        if not await session.wait_human_verify(cfg.human_verify_timeout_seconds):
+            return False, "发布时安全验证超时"
+
+    # 验证完成后等待跳转到作品管理（最多约 60 秒）
+    for i in range(60):
+        url = page.url or ""
+        if "/creator-micro/content/manage" in url:
+            return True, "已跳转作品管理"
+        if await session.detect_human_verify():
+            print("仍有安全验证未完成，请继续在浏览器操作……")
+            if not await session.wait_human_verify(cfg.human_verify_timeout_seconds):
+                return False, "发布时安全验证超时"
+            continue
+        try:
+            body = await page.inner_text("body")
+        except Exception:  # noqa: BLE001
+            body = ""
+        if any(t in body for t in ("发布成功", "已提交审核", "定时发布成功")):
+            return True, "页面提示发布成功"
+        if i in (10, 20, 40):
+            print(f"等待发布跳转中…（{i}s）当前页: {url[:80]}")
+        await page.wait_for_timeout(1000)
+
+    return False, "点击发布后未进入作品管理，请人工确认是否已提交"
 
 
 async def publish_one(
@@ -310,12 +333,24 @@ async def publish_one(
             shot = await session.screenshot(screenshots_dir, pack.content_date, f"{pack.post_id}-dry-run.png")
             return PublishOutcome(True, "filled", "dry-run 已填写未提交", shot)
 
-        if not await _click_publish(page):
-            shot = await session.screenshot(screenshots_dir, pack.content_date, f"{pack.post_id}-submit-unclear.png")
-            return PublishOutcome(False, "needs_manual_check", "点击发布后结果不明，请先核对作品管理页", shot)
+        ok, submit_msg = await _click_publish(page, session, cfg)
+        if not ok:
+            # 先查管理页是否其实已经排上定时（验证码完成后偶发未捕获跳转）
+            try:
+                from douyin_publisher.verifier import title_already_scheduled
 
-        logger.log(post_id=pack.post_id, step="submit", result="ok")
-        return PublishOutcome(True, "submitted", "已提交")
+                if await title_already_scheduled(
+                    session, pack.title, pack.verify.get("expect_status") or cfg.expect_status
+                ):
+                    logger.log(post_id=pack.post_id, step="submit", result="ok", message="管理页已存在")
+                    return PublishOutcome(True, "submitted", "管理页已确认存在定时作品")
+            except Exception:  # noqa: BLE001
+                pass
+            shot = await session.screenshot(screenshots_dir, pack.content_date, f"{pack.post_id}-submit-unclear.png")
+            return PublishOutcome(False, "needs_manual_check", submit_msg, shot)
+
+        logger.log(post_id=pack.post_id, step="submit", result="ok", message=submit_msg)
+        return PublishOutcome(True, "submitted", submit_msg or "已提交")
 
     except LoginRequiredError:
         raise
@@ -338,6 +373,7 @@ async def pause_between_posts(cfg: AppConfig) -> None:
     low = min(cfg.post_pause_min, cfg.post_pause_max)
     high = max(cfg.post_pause_min, cfg.post_pause_max)
     delay = random.randint(low, high)
+    print(f"等待 {delay} 秒后处理下一篇…")
     await asyncio.sleep(delay)
 
 
