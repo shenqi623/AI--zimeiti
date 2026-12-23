@@ -103,7 +103,7 @@ content/YYYY-MM-DD/p1/
   manifest.json
 ```
 
-详见 `抖音图文自动发布-需求文档.md`。
+详见 `抖音图文自动发布-需求文档.md`。`content/` 仅本机使用，不同步到 GitHub。发布结果会写入仓库根目录 `publisher_store` 任务账本，可供 `python main.py status` 与 Folio 工作台查询。
 
 ## 排期规则
 

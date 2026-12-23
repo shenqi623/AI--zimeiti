@@ -1,8 +1,10 @@
 # xhs-publisher
 
-本机运行的小红书**图文笔记**定时发布工具：读取内容包 → 校验 → 排期预览 → 人工确认 → Playwright 有头浏览器批量提交 → 笔记管理页核对并截图。
+> **已停用。** 当前 `python -m xhs_publisher` 会直接退出，提示 `Xiaohongshu is disabled. Historical records are read-only.` 统一入口 `python main.py run` 也不再接受小红书。下文仅保留历史说明，请勿重新启用或接入 Folio。
 
-不使用小红书开放平台 API（发布能力尚未对个人账号开放），也不保存账号密码。
+本目录曾是小红书**图文笔记**定时发布工具：读取内容包 → 校验 → 排期预览 → 人工确认 → Playwright 有头浏览器批量提交 → 笔记管理页核对并截图。
+
+不使用小红书开放平台 API，也不保存账号密码。历史登录态与状态文件若仍留在本机，只作归档，不要再跑发布或评论。
 
 ## 环境
 
@@ -15,6 +17,8 @@ playwright install chromium
 ```
 
 ## 快速开始
+
+以下命令仅作历史归档。当前入口已停用，执行会立即失败。
 
 ```bash
 # 首次登录（有头窗口，扫码）——固定 browser_data/<账号>，勿频繁清登录态、勿多开同号
@@ -111,7 +115,6 @@ pytest -q
 
 ## 注意
 
-- 同一账号固定一台环境，不要多开、不要频繁清 `browser_data`
-- 遇到滑块/验证码时在浏览器窗口手动完成
-- 关键提交步骤在 CDP 关闭时可人手点「定时发布」
-- 选择器集中在 `xhs_publisher/selectors.py`，页面改版时优先改这里
+- **不要再执行 login / publish / comment。** 入口已关闭。
+- 历史 `content/`、`state/`、`browser_data/` 仅本机保留，不同步到 GitHub。
+- 选择器与降风险配置仅供查阅，不代表当前可用能力。

@@ -125,7 +125,7 @@ wechat-mp retry
 `.env`：
 
 ```env
-SPREADSHEET_ID=1PyhDGjrGgdfupD90cJUzy6PYxl4DTYHfFsiP-1JIpGI
+SPREADSHEET_ID=your_spreadsheet_id
 GOOGLE_SERVICE_ACCOUNT_JSON=D:\path\to\service-account.json
 ```
 
@@ -191,3 +191,45 @@ P007-19 xxx-20261208T.../          ← 外层（解压包）也可
 ## 公众号增量采集
 
 新增可选命令 `wechat-mp stats-daily --mode incremental --dry-run --trend <报表路径>`。原定时任务默认不变。参见[增量采集、影子验收和回滚说明](docs/增量采集.md)及[配置示例](collection.example.json)。
+
+## 流量主收入
+
+作品采集与收入采集分开。收入任务失败不影响 09:00 作品采集。默认写隔离库；写生产库需要显式授权。
+
+```bash
+wechat-mp revenue-discover
+wechat-mp revenue-daily --days 1
+wechat-mp revenue-daily --days 1 --apply
+wechat-mp revenue-backfill --start 2026-12-03
+wechat-mp revenue-sync
+wechat-mp revenue-verify
+wechat-mp revenue-job
+wechat-mp finance-probe
+```
+
+时间与阈值见 `wechat.revenue.toml`。注册/卸载 Windows 任务：
+
+```powershell
+scripts\register_revenue_task.ps1 -Preview
+scripts\revenue_daily.ps1 -Preview
+scripts\unregister_revenue_task.ps1
+```
+
+详见 [收入独立定时任务运行手册](docs/收入独立定时任务运行手册.md)、[流量主收入采集运行手册](docs/流量主收入采集运行手册.md)。`finance-probe` 只读探测结算页，禁止提现或改财务资料。
+
+## 作品分类
+
+```bash
+wechat-mp classification-audit
+wechat-mp classification-export
+wechat-mp classification-import path\to\分类.csv
+wechat-mp classification-sync
+wechat-mp classification-verify
+wechat-mp longtail-analysis
+```
+
+分类以人工确认为准，禁止用空值覆盖已填写结果。说明见 [分类同步规则](docs/分类同步规则.md)。
+
+## 其他命令
+
+完整列表以 `wechat-mp --help` 为准。还包括 `work-set`、`google-probe`、`shadow-audit`、`shadow-miss`、`phase6-migrate`、`phase7-migrate`、`phase8-replay`、`config-init`。迁移类命令默认只操作隔离副本。

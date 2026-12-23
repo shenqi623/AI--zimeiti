@@ -1,6 +1,6 @@
 # AI 自媒体发布工具集
 
-本仓库汇总多平台自媒体**自动化发布**工具：抖音 / 小红书 / 今日头条（含百家号）/ 微信公众号。多数基于本机浏览器（Playwright）操作创作者后台；公众号与百家号走官方 API。
+本仓库汇总多平台自媒体**自动化发布**工具：抖音 / 今日头条（含百家号）/ 微信公众号，以及已停用的小红书归档。多数基于本机浏览器（Playwright）操作创作者后台；公众号与百家号走官方 API。
 
 > 远程仓库：[github.com/shenqi623/AI--zimeiti](https://github.com/shenqi623/AI--zimeiti)
 
@@ -24,25 +24,26 @@ python -m pytest dashboard/api/tests -q
 
 ## 统一任务管理
 
-在仓库根目录运行。四个工具仍可在子目录单独启动，请保留根目录的 `publisher_store`。统一入口优先使用各子目录的 `.venv`，没有时使用当前 Python。传给 `run` 的相对路径从工具子目录解析。首次使用请按下方步骤安装各工具依赖。
+在仓库根目录运行。抖音、头条、公众号仍可在子目录单独启动，请保留根目录的 `publisher_store`。小红书已停用。统一入口优先使用各子目录的 `.venv`，没有时使用当前 Python。传给 `run` 的相对路径从工具子目录解析。首次使用请按下方步骤安装各工具依赖。
 
 ```powershell
 python main.py doctor
 python main.py sync
 python main.py status
 python main.py status --comments
-python main.py status --platform xhs --status needs_manual_check --json
+python main.py status --platform douyin --status needs_manual_check --json
 python main.py history 12
 python main.py run douyin preview --date 2026-12-14
 python main.py run toutiao --help
 python main.py run wechat --help
 ```
 
-- `doctor` 只检查数据库和命令入口，不登录、不联网检查平台。`sync` 将抖音默认 state 目录中的日期 JSON 导入索引，可重复执行。
+- `doctor` 只检查数据库和命令入口，不登录、不联网检查平台。`sync` 将抖音默认 state 目录中的日期 JSON 导入索引，可重复执行。统一入口 `run` 仅接受 `douyin` / `toutiao` / `wechat`。
 - `data/publisher.db` 存放任务、状态历史和草稿 ID，已加入 Git 忽略。可设置绝对路径环境变量 `PUBLISHER_DB`，请让各命令和计划任务使用同一文件。独立安装的 wheel 默认使用用户目录下的 `.publisher/publisher.db`。备份时暂停任务，同时保留数据库、原状态文件和素材。
-- `status` 的平台名包括 `douyin`、`xhs`、`toutiao`、`weitoutiao`、`baijiahao`、`wechat_article`、`wechat_tietu`。状态反映本地记录，`submitted` 只表示已受理或已提交。公众号的 `submitted` 表示已创建草稿。
-- 抖音和小红书继续保留按账号、日期隔离的 JSON。原日期文件按其中记录的账号读取。文件缺失时可从数据库恢复篇目。Windows 计划任务继续负责延时评论，新任务带账号参数，存量任务不自动重建。
-- 抖音 `publish --dry-run` 可打开浏览器、填写页面并生成本地报告，不执行正式提交、评论或注册评论任务。平台仍可能自动保存编辑内容。
+- `status` 的平台名包括 `douyin`、`toutiao`、`weitoutiao`、`baijiahao`、`wechat_article`、`wechat_tietu`。历史 `xhs` 记录仍可查询，但不可再发布或核对写入。状态反映本地记录，`submitted` 只表示已受理或已提交。公众号的 `submitted` 表示已创建草稿。
+- 抖音继续保留按账号、日期隔离的 JSON。原日期文件按其中记录的账号读取。文件缺失时可从数据库恢复篇目。
+- 抖音当前默认关闭自动评论。抖音 `publish --dry-run` 可打开浏览器、填写页面并生成本地报告，不执行正式提交。平台仍可能自动保存编辑内容。
+- 抖音另提供 `stats` / `stats-schedule` 采集创作者数据；公众号另提供草稿之外的抓数、Sheets 与收入命令。详见各子项目 README。
 
 ### 提交异常后的核对
 
@@ -59,10 +60,12 @@ python main.py run wechat --help
 
 | 目录 | 平台 | 方式 | 说明 |
 |------|------|------|------|
-| [`douyin-publisher/`](./douyin-publisher/) | 抖音 | Playwright + 本机 Chrome | 图文定时发布、核对、延时自评 |
-| [`xiaohongshu-publisher/`](./xiaohongshu-publisher/) | 小红书（已停用） | Playwright | 图文笔记定时发布、核对、延时自评 |
+| [`dashboard/`](./dashboard/) | Folio 工作台 | FastAPI + React | 英文 Web 界面；默认安全模式 |
+| [`publisher_store/`](./publisher_store/) | 共用账本 | SQLite | 任务、事件、防重复提交 |
+| [`douyin-publisher/`](./douyin-publisher/) | 抖音 | Playwright + 本机 Chrome | 图文定时发布、核对、创作者数据采集 |
+| [`xiaohongshu-publisher/`](./xiaohongshu-publisher/) | 小红书（已停用） | — | 命令入口直接拒绝；历史只读 |
 | [`toutiao-publisher/`](./toutiao-publisher/) | 今日头条 + 百家号 | Chrome 后台 + 百家号 API | 长文 / 微头条；满 72h 可发百家号 |
-| [`gongzhonghao-piblisher/`](./gongzhonghao-piblisher/) | 微信公众号 | 官方 API | 图文 / 贴图草稿写入（强制直连） |
+| [`gongzhonghao-piblisher/`](./gongzhonghao-piblisher/) | 微信公众号 | 官方 API + 后台抓数 | 草稿、作品数据、Sheets、流量主收入 |
 | [`自动化测试/`](./自动化测试/) | 辅助脚本 | Playwright | 例如 Outlook 注册辅助等 |
 
 各子项目有独立 `README.md`，安装与命令以子目录文档为准。
@@ -72,7 +75,7 @@ python main.py run wechat --help
 - Python **3.10+**
 - Windows / macOS / Linux（部分「计划任务 / 有头浏览器」能力在 Windows 上最完整）
 - 抖音 / 头条：建议已安装本机 **Google Chrome**
-- 小红书等：按子项目说明安装 Playwright 浏览器
+- 公众号个人号抓数：按子项目说明安装 Playwright 浏览器
 
 ## 快速入口
 
@@ -84,11 +87,6 @@ cd douyin-publisher
 python -m venv .venv
 .\.venv\Scripts\activate
 pip install -r requirements.txt
-
-# 小红书
-cd ..\xiaohongshu-publisher
-pip install -r requirements.txt
-playwright install chromium
 
 # 今日头条 / 百家号
 cd ..\toutiao-publisher
@@ -105,19 +103,18 @@ copy .env.example .env   # 填写 AppID / AppSecret
 
 ```text
 # 抖音
-python -m douyin_publisher login|check|preview|publish|verify|comment
-
-# 小红书
-python -m xhs_publisher login|check|preview|publish|verify|comment
+python -m douyin_publisher login|check|preview|publish|verify|comment|stats|stats-schedule
 
 # 头条
 toutiao …（见 toutiao-publisher/README.md）
 
 # 公众号
-wechat-mp doctor|inspect|draft
+wechat-mp doctor|inspect|validate|draft|login|stats-scrape|sync
 ```
 
-## 内容与排期（抖音 / 小红书）
+小红书命令已停用，运行 `python -m xhs_publisher` 会直接退出。
+
+## 内容与排期（抖音）
 
 按日期组织内容包，默认一天多篇（如 `p1`…`p5`）。**`content/` 仅本机使用，已加入 `.gitignore`，不同步到 GitHub。**
 
@@ -129,7 +126,7 @@ content/YYYY-MM-DD/p1/
   manifest.json
 ```
 
-典型流程：**登录 → 预览排期 → 确认后发布 → 作品页核对 →（可选）上线后自动评论**。
+典型流程：**登录 → 预览排期 → 确认后发布 → 作品页核对**。抖音自动评论当前默认关闭。
 
 头条、公众号的素材目录约定不同，见各自 README。
 
@@ -137,9 +134,10 @@ content/YYYY-MM-DD/p1/
 
 以下内容包含登录态、Cookie 或密钥，已在根目录与各子项目 `.gitignore` 中忽略：
 
-- `.env`、含真实密钥的本地配置
+- `.env`、含真实密钥的本地配置、Google 服务账号 JSON
 - `browser_data/`、`.toutiao-data/`、`.wechat-mp-data/`
 - `state/`、`logs/`、`screenshots/`、`reports/`、`.venv/`
+- `data/publisher.db`、`douyin-publisher/stats/douyin-stats-*.json`
 
 公众号：密钥放在 `gongzhonghao-piblisher/.env`，勿写入 `wechat.config.toml`。  
 百家号：`app_id` / `app_token` 填在本地配置中，提交前确认凭证为空或未跟踪敏感文件。

@@ -152,7 +152,8 @@ toutiao wtt publish -y ".\TT-001｜选题名"
 - **`--keep-open`**：发完先不关浏览器，便于人工核对；默认按配置 `keep_open`（一般为自动关）。
 - **发布时不抓前台链接**：避免审核中误抓到别人的作品链；`long_publish.json` 只记标题。需要绑微头条时再 `long mark --url` + `wtt bind`。
 - **提交前自动核对**：与本地素材包比对标题/正文片段、插图或配图数量、「头条首发」；不一致会先自动修复一次，仍不对则**中止发布**并截图 `verify_fail`，避免错发。
-- **发布后延时自动评论（默认开启）**：正式发布成功后再等约 7 分钟定位作品并发运营评论（可置顶）：长文按标题，微头条按正文指纹。详见 [发布后延时自动评论](#发布后延时自动评论)。`draft` 不会触发。
+- **发布后延时自动评论（默认开启）**：正式发布成功后再等约 8 分钟定位作品并发运营评论（可置顶）：长文按标题，微头条按正文指纹。详见 [发布后延时自动评论](#发布后延时自动评论)。`draft` 不会触发。
+- **任务账本**：正式提交会写入仓库根目录 `publisher_store`。异常中断后先核对，再用 `python main.py resolve`；不要直接重跑同一篇。
 
 ---
 
@@ -265,7 +266,7 @@ toutiao batch publish -y --mode both `
 行为细节：
 
 - **`both` 自适应**：包里只有微头条 → 只发微头条；只有长文 → 只发长文；两者都有 → 先长后微。预检不再因「无长文」整批失败。
-- **发布后延时评论（默认开）**：该包发布成功后等待约 7 分钟，再对拿到的前台链接发默认运营评论；然后再进入下一包的定时等待。因此排期时请给相邻包留出「发文耗时 + 延时评论」的空隙。
+- **发布后延时评论（默认开）**：该包发布成功后等待约 8 分钟，再对拿到的前台链接发默认运营评论；然后再进入下一包的定时等待。因此排期时请给相邻包留出「发文耗时 + 延时评论」的空隙。
 - 日期时间格式：`YYYY-MM-DD HH:MM` / `YYYY-MM-DDTHH:MM` / `YYYY/MM/DD HH:MM`（含空格请加引号）。
 - 到点才发；若轮到时计划已过，警告并**立即发布**该包。
 - 批量强制不保持浏览器打开（避免卡住队列）。
@@ -374,7 +375,7 @@ toutiao config show
 toutiao config init
 toutiao config init --force
 toutiao config set --cover-mode auto --ad true --toutiao-first true
-toutiao config set --comment-after-publish true --comment-after-publish-minutes 7
+toutiao config set --comment-after-publish true --comment-after-publish-minutes 8
 toutiao config set --bjh-app-id 你的ID --bjh-app-token 你的TOKEN --bjh-wait-hours 72
 ```
 
@@ -402,7 +403,7 @@ toutiao config set --bjh-app-id 你的ID --bjh-app-token 你的TOKEN --bjh-wait-
 
 ```toml
 comment_after_publish = true
-comment_after_publish_minutes = 7   # 建议 6～8
+comment_after_publish_minutes = 8   # 建议 6～8
 comment_text_file = "comment-default.txt"
 ```
 
@@ -427,7 +428,7 @@ toutiao config set --comment-after-publish false
 toutiao long publish -y ".\文章包" --no-comment-after
 toutiao wtt publish -y ".\文章包" --comment-after-minutes 8
 toutiao both publish -y ".\文章包" --comment-after-minutes 6
-toutiao batch publish -y --mode both --comment-after-minutes 7 `
+toutiao batch publish -y --mode both --comment-after-minutes 8 `
   ".\包A" "2026-12-12 18:00" `
   ".\包B" "2026-12-12 19:00"
 toutiao batch publish -y --no-comment-after --mode wtt ".\包A" "2026-12-12 18:00"
@@ -435,7 +436,7 @@ toutiao batch publish -y --no-comment-after --mode wtt ".\包A" "2026-12-12 18:0
 
 ### 批量排期注意
 
-若开启延时评论，每一包大约会多占用「发文时间 + N 分钟等待 + 评论时间」。相邻两包的计划时间请留足空隙，例如 7 分钟延时时，不要把两包排成只差 5 分钟。
+若开启延时评论，每一包大约会多占用「发文时间 + N 分钟等待 + 评论时间」。相邻两包的计划时间请留足空隙，例如 8 分钟延时时，不要把两包排成只差 5 分钟。
 
 ---
 
@@ -445,7 +446,7 @@ toutiao batch publish -y --no-comment-after --mode wtt ".\包A" "2026-12-12 18:0
 
 ```powershell
 toutiao both publish -y ".\TT-xxx｜选题名"
-# 发完后默认再等约 7 分钟自动发运营评论；不需要则加 --no-comment-after
+# 发完后默认再等约 8 分钟自动发运营评论；不需要则加 --no-comment-after
 ```
 
 ### 方案 B：分步（便于单独核对）
@@ -469,7 +470,7 @@ toutiao wtt publish -y ".\TT-xxx｜选题名"
 ### 方案 D：多包定时 + 延时评论
 
 ```powershell
-toutiao batch publish -y --mode both --comment-after-minutes 7 `
+toutiao batch publish -y --mode both --comment-after-minutes 8 `
   ".\TT-046｜选题A" "2026-12-12 18:00" `
   ".\TT-047｜选题B" "2026-12-12 19:00"
 ```
@@ -492,7 +493,7 @@ toutiao bjh publish ".\TT-xxx｜选题名"
 ```powershell
 toutiao config show
 toutiao config init
-toutiao config set --toutiao-first true --comment-after-publish true --comment-after-publish-minutes 7
+toutiao config set --toutiao-first true --comment-after-publish true --comment-after-publish-minutes 8
 toutiao config set --comment-text-file "comment-default.txt"
 toutiao config set --browser-proxy direct
 toutiao config set --bjh-app-id 你的ID --bjh-app-token 你的TOKEN --bjh-wait-hours 72

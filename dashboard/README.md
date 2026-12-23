@@ -16,6 +16,8 @@ scripts\stop-folio.bat
 
 Closing the browser does **not** cancel in-flight publisher jobs.
 
+Install dashboard dependencies once before the first launch if `dashboard/web/node_modules` is missing: the start script builds the UI when `dist/` is absent. The workbench reads the same `publisher_store` ledger used by `python main.py status`.
+
 ## Development
 
 ```powershell
