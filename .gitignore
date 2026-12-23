@@ -18,6 +18,10 @@ env/
 .env.*
 !.env.example
 *.local.toml
+**/vx-sheet-*.json
+**/*-service-account*.json
+**/*credentials*.json
+!**/credentials.example.json
 
 # Browser profiles / login state / runtime
 browser_data/
@@ -52,3 +56,12 @@ Thumbs.db
 # Local content packs — keep on disk, do not sync
 douyin-publisher/content/
 xiaohongshu-publisher/content/
+
+/data/
+
+# Folio web
+dashboard/web/node_modules/
+dashboard/web/dist/
+*.tsbuildinfo
+
+douyin-publisher/stats/douyin-stats-*.json

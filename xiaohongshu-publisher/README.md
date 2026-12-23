@@ -17,7 +17,7 @@ playwright install chromium
 ## 快速开始
 
 ```bash
-# 首次登录（有头窗口，扫码）
+# 首次登录（有头窗口，扫码）——固定 browser_data/<账号>，勿频繁清登录态、勿多开同号
 python -m xhs_publisher login --account deve
 
 # 检查登录态
@@ -35,13 +35,33 @@ python -m xhs_publisher publish --date 2026-12-12 --confirm-token <token>
 # 只核对笔记管理页
 python -m xhs_publisher verify --date 2026-12-12
 
-# 笔记公开后，对自己的笔记发引导评论（文案见 config.yaml auto_comment）
+# 手动评论（默认已关闭自动自评；仅在你明确需要时运行）
 python -m xhs_publisher comment --date 2026-12-12
-
-# 按公开时间注册/取消本机评论定时任务（publish 成功后也会自动注册）
-python -m xhs_publisher schedule-comments --date 2026-12-12
-python -m xhs_publisher unschedule-comments --date 2026-12-12
 ```
+
+## 降风险用法（默认已按此配置）
+
+平台提示「疑似脚本」后，工具默认改为**少发、拉开、少自动化**：
+
+| 项 | 默认 | 说明 |
+| --- | --- | --- |
+| `auto_comment.enabled` | `false` | 停止自动自评与 OS 定时评论任务；自评改偶尔手写、换说法 |
+| `schedule_interval_minutes` | `180` | 相邻篇排期约 3 小时，不再 88 分钟密发 |
+| `inter_post_delay_min/max` | `3600`–`7200` | 篇与篇操作间隔 1～2 小时 |
+| `max_posts_per_run` | `3` | 单次 publish 最多 3 篇 |
+| `post_publish_cooldown_seconds` | `180` | 每篇提交+核对后再冷却一会儿 |
+| `allow_cdp_publish_click` | `false` | 不走 CDP 强点；点不到时人手点「定时发布」 |
+| `warmup_browse_enabled` | `true` | 打开后先在前台逛 45～90s，再进发布页 |
+| 浏览器目录 | `browser_data/<账号>` | 固定一台常用环境，勿多开、勿频繁清登录态 |
+
+取消历史评论任务：
+
+```bash
+python -m xhs_publisher unschedule-comments --date 2026-12-13
+python -m xhs_publisher unschedule-comments --date 2026-12-14
+```
+
+以上只是降风险习惯，**不能保证**不被平台风控。
 
 ## 内容包目录
 
@@ -53,26 +73,19 @@ content/<YYYY-MM-DD>/p1/
   manifest.json
 ```
 
-示例已放在 `content/2026-12-12/p1/`（来自需求文档样例）。完整一天需 `p1`–`p5`。
+示例已放在 `content/2026-12-12/p1/`。完整一天若有多篇，请按 `max_posts_per_run` 分次发。
 
 发布时默认勾选 **「笔记含AI合成内容」** 与 **「原创声明」**（含须知弹窗自动确认）。manifest 里对应 `ai_declaration` / `original_declaration`，均须为 `enabled: true`。
 
-### 自动自评 + 定时任务
+### 评论（默认关闭）
 
-`config.yaml` 的 `auto_comment` 默认开启。
-
-- 笔记已是「已发布」：提交后立刻评论
-- 笔记是「定时发布」：自动注册 **Windows 任务计划**，在「公开时间 + `delay_minutes_after_go_live`（默认 5 分钟）」执行评论
-- 任务名形如 `xhs-comment-2026-12-13-p1`；也可手动：`schedule-comments` / `unschedule-comments`
-- **到点时电脑需已开机且已登录桌面**（有头浏览器需要交互会话）
-- 首次评论前，建议同一浏览器再打开一次 [www.xiaohongshu.com](https://www.xiaohongshu.com) 确保前台已登录
-- 改文案：编辑 `auto_comment.text`
+`config.yaml` 的 `auto_comment.enabled` 默认为 `false`。需要时再手动 `comment`，并换说法、拉开间隔；勿批量脚本自评。
 
 ## 排期规则
 
-- 相邻篇默认间隔 **88 分钟**
+- 相邻篇默认间隔 **180 分钟**（`schedule_interval_minutes`）
 - 定时须 ≥ 当前时间 + 60 分钟 + 安全余量（默认 5 分钟），且 ≤ 14 天
-- `--use-default-slots`：在条件允许时使用 9:00 / 10:28 / 11:56 / 13:24 / 14:52
+- `--use-default-slots`：在条件允许时使用 9:00 / 12:00 / 15:00 / 18:00 / 21:00
 
 ## 配置
 
@@ -98,6 +111,7 @@ pytest -q
 
 ## 注意
 
-- 同一账号不要在其他网页端同时登录，否则会被踢出
+- 同一账号固定一台环境，不要多开、不要频繁清 `browser_data`
 - 遇到滑块/验证码时在浏览器窗口手动完成
+- 关键提交步骤在 CDP 关闭时可人手点「定时发布」
 - 选择器集中在 `xhs_publisher/selectors.py`，页面改版时优先改这里

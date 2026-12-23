@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from publisher_store import atomic_write
+
 import re
 from datetime import datetime
 from pathlib import Path
@@ -38,6 +40,7 @@ class LongPublishRecord(BaseModel):
 
     title: str = ""
     url: str = ""
+    submitted_at: str = ""
     published_at: str = Field(default="", description="ISO8601，含时区")
     mode: str = "publish"
     article_id: Optional[str] = None
@@ -75,6 +78,7 @@ def _parse_txt(text: str) -> LongPublishRecord:
     return LongPublishRecord(
         title=data.get("title", ""),
         url=data.get("url", ""),
+        submitted_at=data.get("submitted_at", ""),
         published_at=data.get("published_at", data.get("date", "")),
         mode=data.get("mode", "manual"),
         article_id=data.get("article_id") or None,
@@ -102,25 +106,23 @@ def save_long_publish(
     record = LongPublishRecord(
         title=title,
         url=clean_url,
-        published_at=ts.isoformat(),
+        submitted_at=ts.isoformat() if mode == "submitted" else "",
+        published_at="" if mode == "submitted" else ts.isoformat(),
         mode=mode,
         article_id=article_id or extract_article_id(clean_url),
     )
     json_path = long_publish_json_path(long_dir)
-    json_path.write_text(
-        record.model_dump_json(indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
+    atomic_write(json_path, record.model_dump_json(indent=2) + "\n")
     txt_path = long_publish_txt_path(long_dir)
-    txt_path.write_text(
+    atomic_write(txt_path,
         (
             f"title: {record.title}\n"
             f"url: {record.url}\n"
+            f"submitted_at: {record.submitted_at}\n"
             f"published_at: {record.published_at}\n"
             f"mode: {record.mode}\n"
             + (f"article_id: {record.article_id}\n" if record.article_id else "")
         ),
-        encoding="utf-8",
     )
     return record
 

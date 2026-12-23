@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import random
 import time
 from contextlib import contextmanager
 from datetime import datetime
@@ -13,6 +14,13 @@ from playwright.sync_api import BrowserContext, Page, Playwright, sync_playwrigh
 
 from xhs_publisher.config import Config
 from xhs_publisher.schedule import BJ
+
+# 发布前闲逛用的前台地址（不进创作者发布页）
+_WARMUP_URLS = (
+    "https://www.xiaohongshu.com/explore",
+    "https://www.xiaohongshu.com",
+    "https://www.xiaohongshu.com/notification",
+)
 
 # 启动浏览器进程时剥离这些环境变量，避免继承系统/终端代理
 _PROXY_ENV_KEYS = (
@@ -101,6 +109,77 @@ def screenshot(
     path = out_dir / f"{name}-{stamp}.png"
     page.screenshot(path=str(path), full_page=True)
     return path
+
+
+def warmup_browse(page: Page, config: Config) -> None:
+    """打开后先在前台随便逛一会儿，再去做发布/核对。"""
+    if not getattr(config, "warmup_browse_enabled", True):
+        return
+
+    lo = max(15, int(getattr(config, "warmup_browse_min_seconds", 45) or 45))
+    hi = max(lo, int(getattr(config, "warmup_browse_max_seconds", 90) or 90))
+    budget = random.randint(lo, hi)
+    print(f"[闲逛] 发布前先浏览前台约 {budget}s，不直接进发布页…")
+
+    start = time.time()
+    urls = list(_WARMUP_URLS)
+    random.shuffle(urls)
+
+    try:
+        page.goto(urls[0], wait_until="domcontentloaded")
+        time.sleep(random.uniform(2.0, 4.0))
+        dismiss_popups(page)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[闲逛] 打开前台失败（继续发布流程）: {exc}")
+        return
+
+    while time.time() - start < budget:
+        if _page_closed(page):
+            return
+        try:
+            # 随机下滚几段
+            for _ in range(random.randint(1, 3)):
+                page.mouse.wheel(0, random.randint(400, 900))
+                time.sleep(random.uniform(1.2, 2.8))
+            # 偶尔点一张卡片（失败就忽略）
+            if random.random() < 0.45:
+                cards = page.locator(
+                    "section.note-item a.cover, a.cover, "
+                    ".note-item a, [data-v-] a[href*='/explore/']"
+                )
+                n = min(cards.count(), 12)
+                if n > 0:
+                    idx = random.randint(0, n - 1)
+                    try:
+                        cards.nth(idx).click(timeout=2500)
+                        time.sleep(random.uniform(2.5, 5.0))
+                        dismiss_popups(page)
+                        page.keyboard.press("Escape")
+                        time.sleep(random.uniform(0.8, 1.5))
+                        # 若进了详情，返回列表
+                        if "/explore/" in (page.url or "") or "/search_result" in (page.url or ""):
+                            pass
+                        elif "xiaohongshu.com" in (page.url or ""):
+                            try:
+                                page.go_back(wait_until="domcontentloaded", timeout=8000)
+                            except Exception:
+                                page.goto(urls[0], wait_until="domcontentloaded")
+                            time.sleep(random.uniform(1.0, 2.0))
+                    except Exception:
+                        pass
+            # 偶尔换一个入口页
+            if random.random() < 0.25 and time.time() - start < budget - 10:
+                page.goto(random.choice(urls), wait_until="domcontentloaded")
+                time.sleep(random.uniform(1.5, 3.0))
+                dismiss_popups(page)
+        except Exception:
+            time.sleep(1.5)
+
+        remaining = budget - (time.time() - start)
+        if remaining > 3:
+            time.sleep(min(remaining, random.uniform(2.0, 5.0)))
+
+    print("[闲逛] 结束，稍后进入创作者发布流程")
 
 
 def dismiss_popups(page: Page) -> None:

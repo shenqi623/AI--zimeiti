@@ -21,8 +21,9 @@ dev = ["pytest>=7.0.0"]
 [project.scripts]
 douyin-publisher = "douyin_publisher.cli:main"
 
-[tool.setuptools.packages.find]
-include = ["douyin_publisher*"]
+[tool.setuptools]
+packages = ["douyin_publisher", "publisher_store"]
+package-dir = {publisher_store = "../publisher_store"}
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -5,6 +5,15 @@ state_dir: ./state
 logs_dir: ./logs
 screenshots_dir: ./screenshots
 reports_dir: ./reports
+# 方式 B：本地统计 JSON 目录（发给 Grok 复盘用）
+stats_dir: ./stats
+# 作品列表拉全量；保留字段仅兼容旧配置，采集不再按条数截断
+stats_recent_posts: 0
+stats_detail_days: 7
+# 每日自动采集（Windows 计划任务，需本机已登录）
+stats_schedule:
+  enabled: true
+  time: "12:10"
 
 # 标题字数上限（官方未公开，保守值）
 title_max_chars: 20
@@ -54,11 +63,11 @@ browser_executable_path: ""
 # 默认不走系统代理：清 HTTP(S)_PROXY 等环境变量，Chrome 加 --no-proxy-server
 no_proxy: true
 
-# 作品定时上线后自动发一条评论
+# 作品定时上线后自动发一条评论（已关闭）
 auto_comment:
-  enabled: true
+  enabled: false
   text: "我每日给大家分享热点信息，大家帮忙点点关注吧。喜欢这篇文章的朋友请点赞和转发，这对于作者是很大的鼓励和帮助！"
   # 相对 scheduled_at 的延迟（分钟）
   delay_minutes_after_publish: 10
   # Windows 注册一次性计划任务到点执行
-  register_os_task: true
+  register_os_task: false

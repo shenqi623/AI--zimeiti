@@ -24,6 +24,19 @@ auto_comment:
     assert cfg.auto_comment_text == "测试评论文案"
 
 
+def test_risk_defaults_when_keys_absent(tmp_path: Path, monkeypatch):
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text("account_alias: deve\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    cfg = load_config(cfg_file)
+    assert cfg.auto_comment_enabled is False
+    assert cfg.allow_cdp_publish_click is False
+    assert cfg.schedule_interval_minutes >= 120
+    assert cfg.inter_post_delay_min >= 1800
+    assert cfg.max_posts_per_run <= 5
+    assert cfg.post_publish_cooldown_seconds >= 60
+
+
 def test_comment_status_roundtrip(tmp_path: Path):
     from xhs_publisher.state import BatchState
 

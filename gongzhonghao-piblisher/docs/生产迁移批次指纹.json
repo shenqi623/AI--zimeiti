@@ -1,0 +1,74 @@
+{
+  "batch_id": "phase8-20261223-preview",
+  "created_at": "2026-12-23T12:49:28+08:00",
+  "account": "wxea32786210638e43",
+  "production_db": {
+    "path": "C:\\Users\\Dream\\.publisher\\publisher.db",
+    "size": 2912256,
+    "sha256": "90bb3ba04ab2c18b13a2af3f6eade38ca308e276a4e5469f8dfe6c936a21e1a7",
+    "works": 89,
+    "revenue_tables_present": false
+  },
+  "isolated_db": {
+    "path": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\phase7\\isolated\\publisher.db",
+    "sha256": "e1a56b4ecb7a1363e7bbe4c295c9ebb082a557feef6c925e84c284444d8fcc08",
+    "schema_phase": 3
+  },
+  "production_sheets": {
+    "id": "1PyhDGjrGgdfupD90cJUzy6PYxl4DTYHfFsiP-1JIpGI",
+    "titles": [
+      "00 复盘看板",
+      "01 作品",
+      "02 单篇快照",
+      "03 逐日渠道",
+      "04 读者画像",
+      "05 账号日报",
+      "06 引流明细",
+      "07 单篇分析",
+      "08 字段字典",
+      "09 接入说明",
+      "10 粉丝日报",
+      "11 关注来源",
+      "12 粉丝分析",
+      "13 采集状态",
+      "14 增量采集验收"
+    ],
+    "sheet_ids": {
+      "00 复盘看板": 0,
+      "01 作品": 1,
+      "02 单篇快照": 2,
+      "03 逐日渠道": 3,
+      "04 读者画像": 4,
+      "05 账号日报": 5,
+      "06 引流明细": 6,
+      "07 单篇分析": 7,
+      "08 字段字典": 8,
+      "09 接入说明": 9,
+      "10 粉丝日报": 10,
+      "11 关注来源": 11,
+      "12 粉丝分析": 12,
+      "13 采集状态": 1419938035,
+      "14 增量采集验收": 140014
+    },
+    "formula_07": 83986,
+    "formula_12": 26991,
+    "xlsx_backup": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\phase8\\backup\\prod-sheets.xlsx",
+    "xlsx_sha256": "f2586b858b0a47ce05e4f5ea749aaf21131408ae7703be8e9da7d1f2076fb545"
+  },
+  "test_sheets": {
+    "id": "1r9nE3ThqD4XHYodv_CfbDL9ZOicDwLrRLgKEaiSjA9I",
+    "xlsx_backup": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\phase8\\backup\\test-sheets.xlsx",
+    "xlsx_sha256": "9e73cbcfb291c5aaf8b16d3ae7c6c736a6019cca57706ba30ea707bc4d0c30c9"
+  },
+  "db_backup": {
+    "path": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\phase8\\backup\\publisher.db.20261223123957.bak",
+    "sha256": "90bb3ba04ab2c18b13a2af3f6eade38ca308e276a4e5469f8dfe6c936a21e1a7",
+    "size": 2912256
+  },
+  "tasks": {
+    "wechat-mp-daily-scrape-sync": "Ready",
+    "wechat-mp-revenue-daily": "unregistered"
+  },
+  "mode": "shadow",
+  "production_apply": false
+}

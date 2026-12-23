@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from toutiao_publisher.core.article_status import parse_iso, now_cn
+
 import json
 from pathlib import Path
 from typing import Optional
@@ -48,6 +50,7 @@ from toutiao_publisher.core.long_publish import (
 )
 from toutiao_publisher.core.publisher import ToutiaoPublisher
 from toutiao_publisher.core.weitoutiao import WeitoutiaoPublisher
+from toutiao_publisher.core.wtt_publish import WTT_PUBLISH_JSON, save_wtt_publish
 from toutiao_publisher.models import ArticlePayload, PublishMode
 
 app = typer.Typer(
@@ -165,13 +168,13 @@ def _save_long_markers(bundle, payload: ArticlePayload, result: dict) -> dict:
         bundle.directory,
         title=payload.title,
         url="",
-        mode="publish",
+        mode="submitted",
         article_id=None,
     )
     marker = mark_toutiao_published(
         bundle.root_dir,
         title=payload.title,
-        mode="publish",
+        mode="submitted",
     )
     result["long_publish"] = str(bundle.directory / LONG_PUBLISH_JSON)
     result["publish_status"] = str(marker)
@@ -182,7 +185,7 @@ def _save_long_markers(bundle, payload: ArticlePayload, result: dict) -> dict:
         "[dim]发布不抓前台链；延时评论按标题定位。"
         f"若需绑定微头条再执行：toutiao long mark \"{bundle.root_dir}\" --url <链接>[/dim]"
     )
-    rprint(f"已写入根目录时间标记: {marker}")
+    rprint(f"已记录提交，确认公开后请执行 toutiao mark: {marker}")
     return result
 
 
@@ -195,9 +198,21 @@ def _run_long(
     *,
     comment_after: Optional[bool] = None,
     comment_after_minutes: Optional[int] = None,
+    force: bool = False,
 ) -> dict:
     payload, bundle = _build_long_payload(article_dir, title, keep_open, mode)
     _print_long_info(payload, bundle)
+    prior = load_status(bundle.root_dir).toutiao
+    if mode == PublishMode.PUBLISH and (prior.submitted_at or prior.published_at):
+        when = prior.published_at or prior.submitted_at
+        if not force:
+            raise RuntimeError(
+                f"此目录已有头条提交记录（{when}），已阻止重复发布。"
+                "若确认要再发一次，请加 --force"
+            )
+        rprint(
+            f"[yellow][force] 已有提交记录（{when}），仍继续发布[/yellow]"
+        )
     pub = ToutiaoPublisher(profile_dir=profile)
     result = pub.submit(payload)
     if mode == PublishMode.PUBLISH and result.get("ok"):
@@ -280,6 +295,21 @@ def _run_wtt(
         toutiao_first=bool(cfg.toutiao_first),
     )
     if mode == PublishMode.PUBLISH and result.get("ok"):
+        # 微头条无标题：写入正文指纹，供延时评论定位（不抓前台链）
+        try:
+            wtt_rec = save_wtt_publish(
+                w.directory, body=w.body_text, mode="publish"
+            )
+            result["wtt_publish"] = str(w.directory / WTT_PUBLISH_JSON)
+            result["wtt_fingerprint"] = {
+                "head": wtt_rec.head,
+                "mid": wtt_rec.mid,
+                "tail": wtt_rec.tail,
+                "chars": wtt_rec.chars,
+            }
+            rprint(f"已写入微头条正文指纹: {result['wtt_publish']}")
+        except Exception as e:
+            rprint(f"[yellow]写入微头条指纹失败（延时评论可能无法定位）: {e}[/yellow]")
         comment = run_comment_after_publish(
             result=result,
             article_dir=bundle.root_dir,
@@ -441,6 +471,9 @@ def long_publish_cmd(
     profile: Optional[Path] = typer.Option(None),
     keep_open: Optional[bool] = typer.Option(None, "--keep-open/--no-keep-open"),
     yes: bool = typer.Option(False, "--yes", "-y", help="确认正式发布"),
+    force: bool = typer.Option(
+        False, "--force", help="已有提交记录时仍允许再发（默认拦截防重复）"
+    ),
     comment_after: Optional[bool] = typer.Option(
         None,
         "--comment-after/--no-comment-after",
@@ -450,7 +483,7 @@ def long_publish_cmd(
         None, "--comment-after-minutes", help="延时分钟数"
     ),
 ) -> None:
-    """发布长文；成功后在「长文」目录写入 long_publish.json（链接+日期）。"""
+    """发布长文；成功后在「长文」目录写入 long_publish.json（标题+日期，不抓链）。"""
     if not yes:
         raise typer.BadParameter("正式发布必须加 --yes 确认")
     _run_long(
@@ -461,6 +494,7 @@ def long_publish_cmd(
         keep_open,
         comment_after=comment_after,
         comment_after_minutes=comment_after_minutes,
+        force=force,
     )
 
 
@@ -597,6 +631,7 @@ def _run_both(
     *,
     comment_after: Optional[bool] = None,
     comment_after_minutes: Optional[int] = None,
+    force: bool = False,
 ) -> dict:
     """先长文后微头条；供 both 命令与 batch 复用。
 
@@ -650,6 +685,7 @@ def _run_both(
             profile,
             keep_open,
             comment_after=False,
+            force=force,
         )
         ok = bool(long_result.get("ok"))
         if not ok:
@@ -685,6 +721,7 @@ def _run_both(
         profile,
         False,
         comment_after=False,
+        force=force,
     )
     if not long_result.get("ok"):
         raise RuntimeError(long_result.get("message") or "长文发布未成功")
@@ -766,6 +803,9 @@ def both_publish_cmd(
     profile: Optional[Path] = typer.Option(None),
     keep_open: Optional[bool] = typer.Option(None, "--keep-open/--no-keep-open"),
     yes: bool = typer.Option(False, "--yes", "-y", help="确认正式发布"),
+    force: bool = typer.Option(
+        False, "--force", help="已有提交记录时仍允许再发（默认拦截防重复）"
+    ),
     comment_after: Optional[bool] = typer.Option(
         None,
         "--comment-after/--no-comment-after",
@@ -775,7 +815,7 @@ def both_publish_cmd(
         None, "--comment-after-minutes", help="延时分钟数"
     ),
 ) -> None:
-    """先发长文并写入链接文件，再发微头条并在评论区绑定长文。"""
+    """先发长文，再发微头条；发布不抓链，延时评论按标题定位。"""
     if not yes:
         raise typer.BadParameter("正式发布必须加 --yes 确认")
     result = _run_both(
@@ -785,6 +825,7 @@ def both_publish_cmd(
         keep_open,
         comment_after=comment_after,
         comment_after_minutes=comment_after_minutes,
+        force=force,
     )
     rprint(json.dumps(result, ensure_ascii=False, indent=2))
     if not result.get("ok") and result.get("batch_status") != "partial":
@@ -808,6 +849,9 @@ def batch_publish_cmd(
     ),
     profile: Optional[Path] = typer.Option(None),
     yes: bool = typer.Option(False, "--yes", "-y", help="确认正式发布"),
+    force: bool = typer.Option(
+        False, "--force", help="已有提交记录的包仍允许再发（默认拦截防重复）"
+    ),
     comment_after: Optional[bool] = typer.Option(
         None,
         "--comment-after/--no-comment-after",
@@ -847,6 +891,7 @@ def batch_publish_cmd(
         {
             "mode": batch_mode,
             "count": len(jobs),
+            "force": force,
             "comment_after": do_comment,
             "comment_after_minutes": delay_min,
         }
@@ -866,6 +911,7 @@ def batch_publish_cmd(
                 False,
                 comment_after=do_comment,
                 comment_after_minutes=delay_min,
+                force=force,
             )
         except Exception as e:
             kind = classify_exception(e)
@@ -900,6 +946,7 @@ def batch_publish_cmd(
                 False,
                 comment_after=do_comment,
                 comment_after_minutes=delay_min,
+                force=force,
             )
         except BatchFatalError:
             raise
@@ -1158,8 +1205,12 @@ def mark_cmd(
     article_dir: Path = typer.Argument(..., help="文章文件夹"),
     title: Optional[str] = typer.Option(None, "--title", "-t", help="可选标题记录"),
     url: Optional[str] = typer.Option(None, "--url", help="长文链接（推荐）"),
+    published_at: Optional[str] = typer.Option(None, "--published-at", help="确认的公开时间 ISO8601，默认北京时间当前时刻"),
 ) -> None:
-    """手动标记已发布；有 --url 时写入 long_publish.json。"""
+    """确认文章已公开，缺省从确认时刻开始等待。"""
+    when = parse_iso(published_at) if published_at else now_cn()
+    if when > now_cn():
+        raise typer.BadParameter("公开时间不能在未来")
     cfg = load_config()
     try:
         bundle = load_article_dir(article_dir, cfg, title_override=title)
@@ -1172,10 +1223,10 @@ def mark_cmd(
         root = article_dir
     if url:
         save_long_publish(
-            long_dir, title=t, url=url, mode="manual", article_id=extract_article_id(url)
+            long_dir, title=t, url=url, mode="manual", published_at=when, article_id=extract_article_id(url)
         )
         rprint(f"已写入长文记录: {long_dir / LONG_PUBLISH_JSON}")
-    path = mark_toutiao_published(root, title=t, mode="manual")
+    path = mark_toutiao_published(root, title=t, mode="manual", when=when)
     rprint(f"已写入: {path}")
     rprint(load_status(root).model_dump())
 

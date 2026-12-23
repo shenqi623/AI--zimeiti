@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from publisher_store import atomic_write
+
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -15,6 +17,7 @@ def now_cn() -> datetime:
 
 
 class PlatformStatus(BaseModel):
+    submitted_at: Optional[str] = None
     published_at: Optional[str] = None  # ISO8601
     mode: Optional[str] = None
     article_id: Optional[str] = None
@@ -40,10 +43,7 @@ def load_status(article_dir: Path) -> PublishStatus:
 
 def save_status(article_dir: Path, status: PublishStatus) -> Path:
     path = status_path(article_dir)
-    path.write_text(
-        status.model_dump_json(indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
+    atomic_write(path, status.model_dump_json(indent=2) + "\n")
     return path
 
 
@@ -51,20 +51,21 @@ def mark_toutiao_published(
     article_dir: Path,
     *,
     title: str,
-    mode: str = "publish",
+    mode: str = "manual",
     when: Optional[datetime] = None,
 ) -> Path:
     status = load_status(article_dir)
     ts = when or now_cn()
     status.toutiao = PlatformStatus(
-        published_at=ts.isoformat(),
+        submitted_at=ts.isoformat() if mode == "submitted" else status.toutiao.submitted_at,
+        published_at=None if mode == "submitted" else ts.isoformat(),
         mode=mode,
         title=title,
     )
     return save_status(article_dir, status)
 
 
-def mark_baijiahao_published(
+def mark_baijiahao_submitted(
     article_dir: Path,
     *,
     title: str,
@@ -74,8 +75,8 @@ def mark_baijiahao_published(
     status = load_status(article_dir)
     ts = when or now_cn()
     status.baijiahao = PlatformStatus(
-        published_at=ts.isoformat(),
-        mode="publish",
+        submitted_at=ts.isoformat(),
+        mode="submitted",
         article_id=article_id,
         title=title,
     )
@@ -91,7 +92,7 @@ def parse_iso(ts: str) -> datetime:
 
 def hours_since_toutiao(article_dir: Path) -> Optional[float]:
     status = load_status(article_dir)
-    if not status.toutiao.published_at:
+    if status.toutiao.mode != "manual" or not status.toutiao.published_at:
         return None
     published = parse_iso(status.toutiao.published_at)
     return (now_cn() - published.astimezone(TZ_CN)).total_seconds() / 3600.0
@@ -106,7 +107,7 @@ def check_first_publish_wait(
     if hours is None:
         return (
             False,
-            f"未找到头条发布标记（{STATUS_FILENAME}）。请先 toutiao publish，或 toutiao mark 写入时间。",
+            f"头条公开时间未确认（{STATUS_FILENAME}）。确认已公开后运行 toutiao mark 写入时间。",
         )
     if hours < wait_hours:
         remain = wait_hours - hours

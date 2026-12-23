@@ -49,7 +49,8 @@ def test_runner_puts_config_before_subcommand(tmp_path):
     assert "exit /b %ERR%" in text
 
 
-def test_cleanup_comment_job_marks_done(tmp_path):
+def test_cleanup_comment_job_marks_done(tmp_path, monkeypatch):
+    monkeypatch.setattr("xhs_publisher.job_scheduler.unregister_windows_task", lambda name: (True, "mock"))
     root = tmp_path
     state_dir = root / "state"
     state_dir.mkdir()

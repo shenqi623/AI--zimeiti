@@ -17,9 +17,13 @@ state/
 logs/
 screenshots/
 reports/
+stats/*.json
+!stats/README.md
+!stats/schema.example.json
 _example_extract/
 .tmp/
 scripts/comment-*.cmd
+scripts/stats-daily*.cmd
 *.log
 .DS_Store
 Thumbs.db

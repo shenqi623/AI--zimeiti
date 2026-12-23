@@ -16,7 +16,7 @@ from douyin_publisher.browser import BrowserSession, goto, is_login_page
 from douyin_publisher.config import AppConfig
 from douyin_publisher.content_pack import ContentPack, prepare_upload_paths
 from douyin_publisher.report import RunLogger
-from douyin_publisher.schedule import format_scheduled_at
+from douyin_publisher.schedule import format_scheduled_at, validate_schedule_window
 from douyin_publisher.session import LoginRequiredError, ensure_logged_in
 
 
@@ -147,7 +147,39 @@ async def _set_ai_declaration(page: Page, label: str = "内容由AI生成") -> b
     return label in body
 
 
-async def _set_schedule(page: Page, scheduled_text: str) -> bool:
+async def _discard_unfinished_draft(page: Page) -> None:
+    """上传页若提示上次未发布草稿，选择放弃，避免沿用半成品表单。"""
+    try:
+        tip = page.get_by_text("上次未发布", exact=False)
+        if not (await tip.count() and await tip.first.is_visible()):
+            return
+        abandon = page.get_by_role("button", name="放弃")
+        if not await abandon.count():
+            abandon = page.get_by_text("放弃", exact=True)
+        if await abandon.count() and await abandon.first.is_visible():
+            await abandon.first.click(timeout=3000)
+            await page.wait_for_timeout(800)
+    except Exception:  # noqa: BLE001
+        return
+
+
+def _schedule_matches(expected: str, actual: str) -> bool:
+    exp = expected.replace(" ", "")
+    act = (actual or "").replace(" ", "")
+    return bool(exp) and exp in act
+
+
+async def _read_schedule_value(page: Page, inp) -> str:
+    try:
+        return (await inp.input_value()).strip()
+    except Exception:  # noqa: BLE001
+        try:
+            return (await page.inner_text("body")).strip()
+        except Exception:  # noqa: BLE001
+            return ""
+
+
+async def _set_schedule(page: Page, scheduled_text: str) -> tuple[bool, str]:
     radio = page.locator(sel.SCHEDULE_RADIO).first
     await radio.wait_for(state="visible", timeout=30000)
     await radio.click()
@@ -159,7 +191,12 @@ async def _set_schedule(page: Page, scheduled_text: str) -> bool:
     await page.keyboard.press("Control+A")
     await page.keyboard.type(scheduled_text)
     await page.keyboard.press("Enter")
-    await page.wait_for_timeout(500)
+    await page.wait_for_timeout(400)
+    try:
+        await page.keyboard.press("Escape")
+    except Exception:  # noqa: BLE001
+        pass
+    await page.wait_for_timeout(300)
 
     # 有的 UI 需要点确定
     confirm = page.get_by_role("button", name="确定")
@@ -169,12 +206,8 @@ async def _set_schedule(page: Page, scheduled_text: str) -> bool:
         except Exception:  # noqa: BLE001
             pass
 
-    value = ""
-    try:
-        value = await inp.input_value()
-    except Exception:  # noqa: BLE001
-        value = await page.inner_text("body")
-    return scheduled_text in value or scheduled_text.replace(" ", "") in value.replace(" ", "")
+    value = await _read_schedule_value(page, inp)
+    return _schedule_matches(scheduled_text, value), value
 
 
 async def _ensure_no_linking(page: Page) -> None:
@@ -252,6 +285,7 @@ async def publish_one(
     logger: RunLogger,
     *,
     dry_run: bool = False,
+    before_submit=None,
     screenshots_dir: Path,
 ) -> PublishOutcome:
     page = session.page
@@ -265,6 +299,7 @@ async def publish_one(
         await goto(page, sel.UPLOAD_URL)
         if await is_login_page(page):
             raise LoginRequiredError("打开上传页时登录失效")
+        await _discard_unfinished_draft(page)
 
         # 若 default-tab 未生效，点「发布图文」
         if await page.get_by_text(sel.IMAGE_TAB_TEXT, exact=True).count():
@@ -318,14 +353,35 @@ async def publish_one(
 
         await _ensure_no_linking(page)
 
-        # 定时
+        # 定时：设置前再核一次窗口（确认等待 / 前篇耗时可能导致原时间已不足 2 小时）
         if pack.scheduled_at is None:
             return PublishOutcome(False, "failed", "缺少 scheduled_at")
+        ok_win, win_msg = validate_schedule_window(
+            pack.scheduled_at, cfg, include_safety=False
+        )
+        if not ok_win:
+            shot = await session.screenshot(
+                screenshots_dir, pack.content_date, f"{pack.post_id}-schedule-fail.png"
+            )
+            return PublishOutcome(
+                False,
+                "failed",
+                f"{win_msg}。请重新运行 publish，系统会按当前时间重算排期",
+                shot,
+            )
         sched_text = format_scheduled_at(pack.scheduled_at)
-        if not await _set_schedule(page, sched_text):
-            if not await _set_schedule(page, sched_text):
-                shot = await session.screenshot(screenshots_dir, pack.content_date, f"{pack.post_id}-schedule-fail.png")
-                return PublishOutcome(False, "failed", f"定时时间设置失败: {sched_text}", shot)
+        ok_set, actual = await _set_schedule(page, sched_text)
+        if not ok_set:
+            ok_set, actual = await _set_schedule(page, sched_text)
+        if not ok_set:
+            shot = await session.screenshot(screenshots_dir, pack.content_date, f"{pack.post_id}-schedule-fail.png")
+            shown = actual or "（读不到）"
+            return PublishOutcome(
+                False,
+                "failed",
+                f"定时时间设置失败: 期望 {sched_text}，页面为 {shown}",
+                shot,
+            )
 
         logger.log(post_id=pack.post_id, step="filled", result="ok", message=sched_text)
 
@@ -333,6 +389,8 @@ async def publish_one(
             shot = await session.screenshot(screenshots_dir, pack.content_date, f"{pack.post_id}-dry-run.png")
             return PublishOutcome(True, "filled", "dry-run 已填写未提交", shot)
 
+        if before_submit:
+            before_submit()
         ok, submit_msg = await _click_publish(page, session, cfg)
         if not ok:
             # 先查管理页是否其实已经排上定时（验证码完成后偶发未捕获跳转）

@@ -1,0 +1,12 @@
+step,at,action,target,result,fingerprint_or_count,note
+1,2026-12-23T14:01:05+08:00,readonly_precheck,C:\Users\Dream\.publisher\publisher.db,ok,90bb3ba04ab2c18b13a2af3f6eade38ca308e276a4e5469f8dfe6c936a21e1a7,大小2912256；89作品；无收入表；账户wxea32786210638e43
+2,2026-12-23T14:04:32+08:00,sqlite_backup,.wechat-mp-data/phase9/backup/publisher.db.20261223140432.bak,ok,b532ff6f43114dd2bd95d7170e1ad5d52cb5272e5730632f7a6d6b839bf5f55a,integrity_check=ok；foreign_key_check=0；关键表行数一致
+3,2026-12-23T14:04:32+08:00,live_file_copy,.wechat-mp-data/phase9/backup/publisher.db.livecopy.bak,ok,90bb3ba04ab2c18b13a2af3f6eade38ca308e276a4e5469f8dfe6c936a21e1a7,与迁移前生产库字节哈希一致
+4,2026-12-23T14:06:12+08:00,phase7-migrate --apply --production,C:\Users\Dream\.publisher\publisher.db,applied,99ab6b6b4d32687477f71616ed1a933c1e6664e6f788a5907c9adfd6bb3faa53,batch 93308412041cc006e41e3c6bd4f501121da10814fa4811619baace58e10246ac；phase version 3
+5,2026-12-23T14:06:20+08:00,verify_integrity,C:\Users\Dream\.publisher\publisher.db,ok,schema=50;fk=0;dup_works=0,原作品/快照/渠道/粉丝/账号日报/增量状态哈希与备份一致
+6,2026-12-23T14:06:50+08:00,revenue-backfill --apply,mp_revenue_daily,written=22,2026-12-03至2026-12-22,12-22合计拉取22813曝光1641点击94收入627分
+7,2026-12-23T14:07:10+08:00,longtail-analysis --apply,mp_longtail,works=89,as_of=2026-12-23,雪豹12-22单日10718累计11652关注12
+8,2026-12-23T14:07:12+08:00,classification-audit --apply,mp_classification_audit,missing=89,confirmed=0,未自动确认分类
+9,2026-12-23T14:07:14+08:00,classification-sync --apply,mp_classifications,updated=14;kept_manual=75,conflict=0,空值未覆盖已有分类
+10,2026-12-23T14:08:12+08:00,revenue-job --kind first --apply,mp_revenue_jobs,成功,rows=22,手动生产采集；不是定时触发
+11,2026-12-23T14:10:11+08:00,postcheck,C:\Users\Dream\.publisher\publisher.db,ok,01f27d3b3c0edb0448c2fc09e89a818d1ffda90a7aaae8606541f47af8d2ee1b,大小3313664；integrity=ok；fk=0

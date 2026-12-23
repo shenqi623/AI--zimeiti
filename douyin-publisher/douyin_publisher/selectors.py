@@ -6,6 +6,11 @@ UPLOAD_URL = "https://creator.douyin.com/creator-micro/content/upload?default-ta
 UPLOAD_URL_FALLBACK = "https://creator.douyin.com/creator-micro/content/upload"
 MANAGE_URL = "https://creator.douyin.com/creator-micro/content/manage"
 POST_IMAGE_URL_PART = "/creator-micro/content/post/image"
+# 数据 / 评论（只读采集）
+DATA_HOME_URL = "https://creator.douyin.com/creator-micro/home"
+DATA_CENTER_URL = "https://creator.douyin.com/creator-micro/data-center/overview"
+COMMENT_MANAGE_URL = "https://creator.douyin.com/creator-micro/interactive/comment"
+WORK_DETAIL_URL_TMPL = "https://creator.douyin.com/creator-micro/work-management/work-detail/{item_id}"
 
 # Login markers
 LOGIN_TEXTS = ("手机号登录", "扫码登录", "验证码登录")

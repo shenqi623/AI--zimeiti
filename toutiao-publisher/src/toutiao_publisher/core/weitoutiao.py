@@ -1,5 +1,7 @@
 ﻿from __future__ import annotations
 
+from publisher_store import digest, file_hash, submission
+
 import re
 import time
 from pathlib import Path
@@ -106,14 +108,22 @@ class WeitoutiaoPublisher:
                     "bind_url": bind_url or None,
                 }
             else:
-                self._click_texts(page, ("发布",), required=True)
-                page.wait_for_timeout(3000)
+                key = ("weitoutiao", str(self.profile_dir.resolve()), digest(text, [file_hash(img) for img in images]))
+                with submission(key, text[:60]) as finish:
+                    self._click_texts(page, ("发布",), required=True)
+                    for _ in range(15):
+                        page.wait_for_timeout(1000)
+                        if auth._looks_published_or_left_editor(page) or auth._publish_success_toast(page):
+                            finish("submitted")
+                            break
+                    else:
+                        raise RuntimeError("微头条提交结果未知，请在作品管理核对")
                 self._shot(page, "published")
                 # 发布时不抓微头条前台链、不做评论绑定（易误定位）；
                 # 需绑定长文时：long mark --url 后执行 toutiao wtt bind
                 if bind_url and bind_in_comment:
                     print(
-                        "微头条已发布；发布流程不自动抓链绑定。"
+                        "微头条已提交；发布流程不自动抓链绑定。"
                         "审核通过后请：toutiao long mark <目录> --url <长文链接> "
                         "&& toutiao wtt bind <目录> --wtt-url <微头条前台链接>"
                     )
@@ -124,7 +134,7 @@ class WeitoutiaoPublisher:
                     "bind_url": bind_url or None,
                     "bind_comment_ok": None,
                     "message": (
-                        "微头条已发布（不抓取前台链接"
+                        "微头条已提交（不抓取前台链接"
                         + ("；长文绑定请稍后 wtt bind" if bind_url else "")
                         + "）"
                     ),
@@ -878,22 +888,38 @@ class WeitoutiaoPublisher:
             return False, str(e)
 
     def _find_latest_weitoutiao_public_url(self, page: Page) -> Optional[str]:
-        """兼容旧调用：列表第一条微头条（无正文片段时）。"""
-        return self.find_weitoutiao_public_url_by_snippet(page, "")
+        """兼容旧调用：无指纹时不盲目取第一条（易错），返回 None。"""
+        return None
 
     def find_weitoutiao_public_url_by_snippet(
         self, page: Page, snippet: str
     ) -> Optional[str]:
-        """从作品管理微头条列表按正文片段定位；绝不点侧栏「微头条」创作入口。
+        """兼容：单段正文前缀 → 指纹 head。"""
+        key = re.sub(r"\s+", "", (snippet or "").strip())[:18]
+        return self.find_weitoutiao_public_url_by_fingerprint(
+            page, head=key, mid="", tail=""
+        )
 
-        snippet 为空时取列表中最靠前的作品卡片（仅卡片内取链）。
+    def find_weitoutiao_public_url_by_fingerprint(
+        self,
+        page: Page,
+        *,
+        head: str,
+        mid: str = "",
+        tail: str = "",
+    ) -> Optional[str]:
+        """从作品管理微头条列表按正文指纹定位；绝不点侧栏「微头条」创作入口。
+
+        微头条无标题：必须用发布时写入的 head（及可选 mid/tail）匹配卡片。
         """
-        key = (snippet or "").replace("\n", " ").strip()
-        key = key[: min(24, len(key))] if key else ""
+        head_k = re.sub(r"\s+", "", (head or "").strip())
+        mid_k = re.sub(r"\s+", "", (mid or "").strip())
+        tail_k = re.sub(r"\s+", "", (tail or "").strip())
+        if len(head_k) < 8:
+            return None
 
         safe_goto(page, S.CONTENT_MANAGE_URL)
         page.wait_for_timeout(2500)
-        # 只点内容区顶部的「微头条」页签（排除左侧导航）
         page.evaluate(
             """() => {
               const nodes = Array.from(document.querySelectorAll('a, div, span, button'));
@@ -914,94 +940,116 @@ class WeitoutiaoPublisher:
             safe_goto(page, S.CONTENT_MANAGE_URL)
             page.wait_for_timeout(2000)
 
-        found = page.evaluate(
-            """({ key }) => {
+        matched = page.evaluate(
+            """({ head, mid, tail }) => {
               const isPublic = (h) => {
                 if (!h || /mp\\.toutiao\\.com/i.test(h)) return false;
                 return /toutiao\\.com\\/(w\\/|item\\/|i\\d+)/i.test(h);
               };
+              const compact = (s) => (s || '').replace(/\\s+/g, '');
               const cards = Array.from(document.querySelectorAll('div, li, section, article'));
               let best = null;
+              let bestScore = -1;
               let bestLen = 1e9;
               for (const card of cards) {
                 const text = (card.innerText || '').replace(/\\s+/g, ' ').trim();
-                if (text.length < 30 || text.length > 900) continue;
+                if (text.length < 20 || text.length > 1200) continue;
                 if (!(text.includes('已发布') || text.includes('审核中') || text.includes('修改'))) continue;
-                if (key && !text.includes(key)) continue;
-                if (text.length >= bestLen) continue;
+                const c = compact(text);
+                if (!c.includes(head)) continue;
+                let score = 10;
+                if (mid && c.includes(mid)) score += 3;
+                if (tail && c.includes(tail)) score += 3;
                 const hrefs = Array.from(card.querySelectorAll('a[href]'))
                   .map(a => a.href || '')
                   .filter(isPublic);
-                if (!hrefs.length) continue;
-                best = hrefs[0];
-                bestLen = text.length;
+                const more = Array.from(card.querySelectorAll('button, a, span, div')).find(el => {
+                  const t = (el.innerText || '').trim();
+                  return t === '更多';
+                });
+                if (!hrefs.length && !more) continue;
+                if (score > bestScore || (score === bestScore && text.length < bestLen)) {
+                  best = { href: hrefs[0] || null, hasMore: !!more, text: text.slice(0, 120) };
+                  bestScore = score;
+                  bestLen = text.length;
+                }
               }
               return best;
             }""",
-            {"key": key},
+            {"head": head_k, "mid": mid_k, "tail": tail_k},
         )
-        if found:
-            return str(found)
+        if not matched:
+            return None
+        if matched.get("href"):
+            return str(matched["href"])
 
+        # 卡片无直接链：点该卡「更多」复制（再按指纹确认一次）
         opened = page.evaluate(
-            """({ key }) => {
+            """({ head, mid, tail }) => {
+              const compact = (s) => (s || '').replace(/\\s+/g, '');
               const cards = Array.from(document.querySelectorAll('div, li, section, article'));
               let best = null;
+              let bestScore = -1;
               let bestLen = 1e9;
               for (const card of cards) {
                 const text = (card.innerText || '').replace(/\\s+/g, ' ').trim();
-                if (text.length < 30 || text.length > 900) continue;
+                if (text.length < 20 || text.length > 1200) continue;
                 if (!(text.includes('已发布') || text.includes('审核中') || text.includes('修改'))) continue;
-                if (key && !text.includes(key)) continue;
-                if (text.length >= bestLen) continue;
+                const c = compact(text);
+                if (!c.includes(head)) continue;
+                let score = 10;
+                if (mid && c.includes(mid)) score += 3;
+                if (tail && c.includes(tail)) score += 3;
                 const more = Array.from(card.querySelectorAll('button, a, span, div')).find(el => {
                   const t = (el.innerText || '').trim();
                   return t === '更多';
                 });
                 if (!more) continue;
-                best = more;
-                bestLen = text.length;
+                if (score > bestScore || (score === bestScore && text.length < bestLen)) {
+                  best = more;
+                  bestScore = score;
+                  bestLen = text.length;
+                }
               }
               if (best) { best.click(); return true; }
               return false;
             }""",
-            {"key": key},
+            {"head": head_k, "mid": mid_k, "tail": tail_k},
         )
-        if opened:
-            page.wait_for_timeout(700)
-            for label in ("复制链接", "复制分享链接", "分享"):
-                loc = page.locator(f"text={label}")
-                for i in range(min(loc.count(), 4)):
-                    try:
-                        if loc.nth(i).is_visible():
-                            loc.nth(i).click(timeout=1200)
-                            page.wait_for_timeout(500)
-                            break
-                    except Exception:
-                        continue
-            try:
-                clip = page.evaluate("() => navigator.clipboard.readText()")
-                if clip and "mp.toutiao.com" not in str(clip) and "toutiao.com" in str(clip):
-                    return str(clip).strip()
-            except Exception:
-                pass
-            popup = page.evaluate(
-                """() => {
-                  const isPublic = (h) => {
-                    if (!h || /mp\\.toutiao\\.com/i.test(h)) return false;
-                    return /toutiao\\.com\\/(w\\/|item\\/|i\\d+)/i.test(h);
-                  };
-                  const inputs = Array.from(document.querySelectorAll('input, textarea'));
-                  for (const el of inputs) {
-                    const v = (el.value || '').trim();
-                    if (isPublic(v)) return v;
-                  }
-                  return null;
-                }"""
-            )
-            if popup:
-                return str(popup)
-        return None
+        if not opened:
+            return None
+        page.wait_for_timeout(700)
+        for label in ("复制链接", "复制分享链接", "分享"):
+            loc = page.locator(f"text={label}")
+            for i in range(min(loc.count(), 4)):
+                try:
+                    if loc.nth(i).is_visible():
+                        loc.nth(i).click(timeout=1200)
+                        page.wait_for_timeout(500)
+                        break
+                except Exception:
+                    continue
+        try:
+            clip = page.evaluate("() => navigator.clipboard.readText()")
+            if clip and "mp.toutiao.com" not in str(clip) and "toutiao.com" in str(clip):
+                return str(clip).strip()
+        except Exception:
+            pass
+        popup = page.evaluate(
+            """() => {
+              const isPublic = (h) => {
+                if (!h || /mp\\.toutiao\\.com/i.test(h)) return false;
+                return /toutiao\\.com\\/(w\\/|item\\/|i\\d+)/i.test(h);
+              };
+              const inputs = Array.from(document.querySelectorAll('input, textarea'));
+              for (const el of inputs) {
+                const v = (el.value || '').trim();
+                if (isPublic(v)) return v;
+              }
+              return null;
+            }"""
+        )
+        return str(popup) if popup else None
 
     def _click_texts(self, page: Page, texts: tuple[str, ...], required: bool = False) -> bool:
         for text in texts:

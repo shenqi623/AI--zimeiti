@@ -34,9 +34,16 @@ def floor_to_minute(dt: datetime) -> datetime:
 
 
 def earliest_allowed(cfg: AppConfig, now: datetime | None = None) -> datetime:
+    """排期计算用：平台下限 + 安全余量。"""
     now = ensure_tz(now or now_shanghai())
     delta = timedelta(minutes=cfg.schedule_min_ahead_minutes + cfg.schedule_safety_minutes)
     return floor_to_minute(now + delta)
+
+
+def platform_earliest(cfg: AppConfig, now: datetime | None = None) -> datetime:
+    """平台硬下限：当前时间 + schedule_min_ahead_minutes（默认 120 分）。"""
+    now = ensure_tz(now or now_shanghai())
+    return floor_to_minute(now + timedelta(minutes=cfg.schedule_min_ahead_minutes))
 
 
 def latest_allowed(cfg: AppConfig, now: datetime | None = None) -> datetime:
@@ -56,16 +63,28 @@ def validate_schedule_window(
     scheduled_at: datetime,
     cfg: AppConfig,
     now: datetime | None = None,
+    *,
+    include_safety: bool = True,
 ) -> tuple[bool, str]:
+    """校验定时窗口。
+
+    include_safety=True：排期预览/计算用（含安全余量）。
+    include_safety=False：确认后/提交前复核，只卡平台「2 小时后」，
+    避免上传耗时跨分钟后误杀仍合法的原排期。
+    """
     now = ensure_tz(now or now_shanghai())
     scheduled_at = ensure_tz(scheduled_at)
-    earliest = earliest_allowed(cfg, now)
+    earliest = earliest_allowed(cfg, now) if include_safety else platform_earliest(cfg, now)
     latest = latest_allowed(cfg, now)
     if scheduled_at < earliest:
+        margin = (
+            f"当前+{cfg.schedule_min_ahead_minutes}分+{cfg.schedule_safety_minutes}分余量"
+            if include_safety
+            else f"当前+{cfg.schedule_min_ahead_minutes}分（平台下限）"
+        )
         return False, (
             f"定时时间 {scheduled_at.strftime('%Y-%m-%d %H:%M')} 早于允许最早时间 "
-            f"{earliest.strftime('%Y-%m-%d %H:%M')}（当前+{cfg.schedule_min_ahead_minutes}分+"
-            f"{cfg.schedule_safety_minutes}分余量）"
+            f"{earliest.strftime('%Y-%m-%d %H:%M')}（{margin}）"
         )
     if scheduled_at > latest:
         return False, (

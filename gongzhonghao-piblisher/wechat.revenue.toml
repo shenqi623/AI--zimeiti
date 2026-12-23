@@ -1,0 +1,16 @@
+# 收入独立任务与异常阈值。生产注册需另行授权。
+timezone = "Asia/Shanghai"
+task_name = "wechat-mp-revenue-daily"
+first_collect = "09:30"
+retry_pending = "14:00"
+final_check = "20:00"
+history_repair_days = 7
+weekly_reconcile_weekday = 1
+
+[anomaly]
+min_history_days = 7
+impression_drop_ratio = 0.5
+read_up_income_down = true
+slot_zero_impression = true
+settlement_gap_fen = 1
+account_slot_mismatch_fen = 1

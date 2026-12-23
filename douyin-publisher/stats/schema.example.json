@@ -1,0 +1,42 @@
+{
+  "date": "2026-12-18",
+  "collected_at": "2026-12-18 19:35:00",
+  "data_updated_at": "2026-12-18 12:00",
+  "account": {
+    "fans": 1200,
+    "last_7d": {
+      "plays": 8500,
+      "profile_views": 320,
+      "likes": 210,
+      "comments": 18,
+      "shares": 12,
+      "new_fans": 25
+    }
+  },
+  "posts": [
+    {
+      "title": "示例标题",
+      "published_at": "2026-12-17 10:28",
+      "status": "正常",
+      "image_count": 6,
+      "plays": 1200,
+      "likes": 45,
+      "comments": 3,
+      "saves": 8,
+      "shares": 2,
+      "new_fans": 4,
+      "swipe_away_rate": 0.42,
+      "caption_expand_rate": 0.08,
+      "avg_images_viewed": 2.3,
+      "item_id": "7xxxxxxxxxxxxxxx"
+    }
+  ],
+  "comments": [
+    {
+      "post_title": "示例标题",
+      "author": "用户昵称",
+      "content": "评论内容",
+      "time": "12-17 11:02"
+    }
+  ]
+}

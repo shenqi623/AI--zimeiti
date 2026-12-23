@@ -1,4 +1,4 @@
-"""批量排期计算（88 分钟规则）。"""
+﻿"""批量排期计算（默认小时级间隔，降低密发特征）。"""
 
 from __future__ import annotations
 
@@ -12,10 +12,12 @@ from zoneinfo import ZoneInfo
 from xhs_publisher.content_pack import ContentPack
 
 BJ = ZoneInfo("Asia/Shanghai")
-INTERVAL_MINUTES = 88
+# 降风险默认：相邻篇 180 分钟（可被 config.schedule_interval_minutes 覆盖）
+INTERVAL_MINUTES = 180
 PLATFORM_MIN_DELAY_MINUTES = 60
 PLATFORM_MAX_DAYS = 14
-DEFAULT_SLOTS = [(9, 0), (10, 28), (11, 56), (13, 24), (14, 52)]
+# 日槽约 3 小时间隔（仅 --use-default-slots）
+DEFAULT_SLOTS = [(9, 0), (12, 0), (15, 0), (18, 0), (21, 0)]
 
 
 @dataclass
@@ -93,6 +95,7 @@ def compute_schedules(
     ready_at: datetime | None = None,
     use_default_slots: bool = False,
     margin_minutes: int = 5,
+    interval_minutes: int | None = None,
     now: datetime | None = None,
 ) -> list[ScheduleItem]:
     current = now or now_beijing()
@@ -100,6 +103,9 @@ def compute_schedules(
     if ready.tzinfo is None:
         ready = ready.replace(tzinfo=BJ)
     ready = ready.astimezone(BJ).replace(second=0, microsecond=0)
+
+    interval = int(interval_minutes) if interval_minutes is not None else INTERVAL_MINUTES
+    interval = max(60, interval)
 
     earliest = earliest_allowed(current, margin_minutes)
     items: list[ScheduleItem] = []
@@ -112,7 +118,6 @@ def compute_schedules(
             dt = parse_beijing_datetime(pack.scheduled_at)
             warnings: list[str] = []
             errors = validate_scheduled_at(dt, now=current, margin_minutes=margin_minutes)
-            # 范围错误由调用方作为校验失败处理，这里先放进 warnings 字段以外由上层合并
             item = ScheduleItem(
                 post_id=pack.post_id,
                 title=pack.title,
@@ -120,26 +125,23 @@ def compute_schedules(
                 source="manifest",
                 warnings=warnings,
             )
-            # 暂存错误到 warnings，上层会检查
             item.warnings.extend(errors)
             items.append(item)
-        # 相邻间隔检查
         for i in range(1, len(items)):
             delta = (items[i].scheduled_at - items[i - 1].scheduled_at).total_seconds() / 60
-            if abs(delta - INTERVAL_MINUTES) > 0.5:
+            if delta + 0.5 < interval:
                 items[i].warnings.append(
-                    f"与上一篇间隔 {delta:.0f} 分钟，期望 {INTERVAL_MINUTES} 分钟"
+                    f"与上一篇间隔 {delta:.0f} 分钟，建议 ≥ {interval} 分钟（降风险）"
                 )
         return items
 
     if use_default_slots:
-        # 使用默认日程当天（以 ready 日期为准）
         day = ready.date()
         first_default = datetime(day.year, day.month, day.day, 9, 0, tzinfo=BJ)
         if ready <= first_default and first_default >= earliest:
             for idx, pack in enumerate(packs):
                 h, m = DEFAULT_SLOTS[idx] if idx < len(DEFAULT_SLOTS) else (
-                    9 + idx,
+                    9 + idx * 3,
                     0,
                 )
                 dt = datetime(day.year, day.month, day.day, h, m, tzinfo=BJ)
@@ -154,8 +156,7 @@ def compute_schedules(
                     )
                 )
             return items
-        # 不满足则回退到计算规则（仍标记提示）
-        fallback_note = "默认日程不可用，已回退到 88 分钟计算规则"
+        fallback_note = f"默认日程不可用，已回退到 {interval} 分钟计算规则"
     else:
         fallback_note = None
 
@@ -165,7 +166,7 @@ def compute_schedules(
             dt = parse_beijing_datetime(pack.scheduled_at)
             source = "manifest"
         else:
-            dt = first + timedelta(minutes=INTERVAL_MINUTES * idx)
+            dt = first + timedelta(minutes=interval * idx)
             source = "computed"
         warnings = validate_scheduled_at(dt, now=current, margin_minutes=margin_minutes)
         if fallback_note and idx == 0:

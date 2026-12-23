@@ -1,0 +1,9 @@
+step,at,action,sheet,result,sheet_id,note
+1,2026-12-23T14:02:53+08:00,readonly_precheck,00-14,ok,0-12/1419938035/140014,07公式83986；12公式26991；公式错误0；无15-20
+2,2026-12-23T14:04:32+08:00,xlsx_backup,prod-sheets.xlsx,ok,1PyhDGjrGgdfupD90cJUzy6PYxl4DTYHfFsiP-1JIpGI,公式数量与线上一致
+3,2026-12-23T14:06:40+08:00,revenue-sync --production --create,15-20,created,1331084427/1486420500/675163507/1936400672/1418082951/1340682434,原位新增；未重建整表
+4,2026-12-23T14:06:40+08:00,update_access_docs,08/09,appended,8/9,按原7列和3列结构追加；原行保留
+5,2026-12-23T14:07:30+08:00,revenue-sync --production,15-20,synced,,15写入22行；19写入89行；20写入89行；17初始化64项指标和5张图
+6,2026-12-23T14:08:20+08:00,revenue-sync --production,15,updated=3;added=0,,12-22采集时间更新，无新增重复行
+7,2026-12-23T14:08:35+08:00,revenue-sync --production,15-20,unchanged,,15 unchanged=22；19/20 unchanged=89；重复同步零新增
+8,2026-12-23T14:10:11+08:00,postcheck,00-14,ok,原ID未变,00-07和10-14数值哈希未变；07/12公式数量未变；公式错误0

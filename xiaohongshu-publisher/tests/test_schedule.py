@@ -45,7 +45,7 @@ def _pack(post_id: str, scheduled_at: str | None = None) -> ContentPack:
     )
 
 
-def test_computed_88_minute_interval():
+def test_computed_hour_scale_interval():
     now = datetime(2026, 12, 13, 12, 0, tzinfo=BJ)
     packs = [_pack(f"p{i}") for i in range(1, 6)]
     items = compute_schedules(packs, ready_at=now, now=now, margin_minutes=5)
@@ -53,6 +53,17 @@ def test_computed_88_minute_interval():
     for i in range(1, 5):
         delta = (items[i].scheduled_at - items[i - 1].scheduled_at).total_seconds() / 60
         assert delta == INTERVAL_MINUTES
+    assert INTERVAL_MINUTES >= 120
+
+
+def test_custom_interval_minutes():
+    now = datetime(2026, 12, 13, 12, 0, tzinfo=BJ)
+    packs = [_pack(f"p{i}") for i in range(1, 3)]
+    items = compute_schedules(
+        packs, ready_at=now, now=now, margin_minutes=5, interval_minutes=240
+    )
+    delta = (items[1].scheduled_at - items[0].scheduled_at).total_seconds() / 60
+    assert delta == 240
 
 
 def test_default_slots():
@@ -63,10 +74,10 @@ def test_default_slots():
     )
     assert [i.scheduled_at.strftime("%H:%M") for i in items] == [
         "09:00",
-        "10:28",
-        "11:56",
-        "13:24",
-        "14:52",
+        "12:00",
+        "15:00",
+        "18:00",
+        "21:00",
     ]
 
 

@@ -1,0 +1,89 @@
+{
+  "batch_id": "93308412041cc006e41e3c6bd4f501121da10814fa4811619baace58e10246ac",
+  "phase": 9,
+  "created_at": "2026-12-23T14:06:12+08:00",
+  "account": "wxea32786210638e43",
+  "production_apply": true,
+  "mode": "shadow",
+  "incremental_switched": false,
+  "production_db": {
+    "path": "C:\\Users\\Dream\\.publisher\\publisher.db",
+    "before": {
+      "size": 2912256,
+      "sha256": "90bb3ba04ab2c18b13a2af3f6eade38ca308e276a4e5469f8dfe6c936a21e1a7",
+      "schema_version": 31,
+      "works": 89,
+      "snapshots": 91,
+      "revenue_tables_present": false
+    },
+    "after_schema": {
+      "size": 3076096,
+      "sha256": "99ab6b6b4d32687477f71616ed1a933c1e6664e6f788a5907c9adfd6bb3faa53",
+      "schema_version": 50,
+      "phase_version": 3
+    },
+    "after_data": {
+      "size": 3313664,
+      "sha256": "01f27d3b3c0edb0448c2fc09e89a818d1ffda90a7aaae8606541f47af8d2ee1b",
+      "works": 89,
+      "snapshots": 91,
+      "revenue_daily": 22,
+      "settlements": 1,
+      "longtail": 89,
+      "classifications": 89
+    }
+  },
+  "production_sheets": {
+    "id": "1PyhDGjrGgdfupD90cJUzy6PYxl4DTYHfFsiP-1JIpGI",
+    "sheet_ids_00_14": {
+      "00 复盘看板": 0,
+      "01 作品": 1,
+      "02 单篇快照": 2,
+      "03 逐日渠道": 3,
+      "04 读者画像": 4,
+      "05 账号日报": 5,
+      "06 引流明细": 6,
+      "07 单篇分析": 7,
+      "08 字段字典": 8,
+      "09 接入说明": 9,
+      "10 粉丝日报": 10,
+      "11 关注来源": 11,
+      "12 粉丝分析": 12,
+      "13 采集状态": 1419938035,
+      "14 增量采集验收": 140014
+    },
+    "sheet_ids_15_20": {
+      "15 流量主收入日报": 1331084427,
+      "16 单篇广告收益": 1486420500,
+      "17 收入与内容分析": 675163507,
+      "18 结算及提现记录": 1936400672,
+      "19 历史作品长尾分析": 1418082951,
+      "20 分类完整性检查": 1340682434
+    },
+    "formula_07": 83986,
+    "formula_12": 26991,
+    "formula_errors": 0
+  },
+  "test_sheets": {
+    "id": "1r9nE3ThqD4XHYodv_CfbDL9ZOicDwLrRLgKEaiSjA9I"
+  },
+  "backup": {
+    "dir": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\phase9\\backup",
+    "livecopy_sha256": "90bb3ba04ab2c18b13a2af3f6eade38ca308e276a4e5469f8dfe6c936a21e1a7",
+    "sqlite_backup_sha256": "b532ff6f43114dd2bd95d7170e1ad5d52cb5272e5730632f7a6d6b839bf5f55a",
+    "xlsx_sha256": "cac54ec7ad7b92cc36facd15a76e88add232d48fef58266723c4be0d89e53716"
+  },
+  "tasks": {
+    "wechat-mp-daily-scrape-sync": {
+      "state": "Ready",
+      "next_run": "2026-12-24T09:00:00+08:00",
+      "last_result": 0
+    },
+    "wechat-mp-revenue-daily": {
+      "state": "Ready",
+      "next_run": "2026-12-23T20:00:00+08:00",
+      "last_result": 267011,
+      "scheduled_run_completed": false
+    }
+  }
+}

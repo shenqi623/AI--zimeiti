@@ -1,0 +1,49 @@
+:root {
+  --color-paper: #f7f7f3;
+  --color-surface: #ffffff;
+  --color-ink: #192622;
+  --color-ink-muted: #5a6662;
+  --color-ink-faint: #8a948f;
+  --color-primary: #075d50;
+  --color-primary-hover: #054a40;
+  --color-primary-soft: #e6f2ef;
+  --color-warn: #885100;
+  --color-warn-soft: #f7efe0;
+  --color-danger: #a52a32;
+  --color-danger-soft: #f7e8e9;
+  --color-line: #e2e4dc;
+  --color-line-strong: #c8ccc2;
+  --color-focus: #075d50;
+
+  --font-ui: "Segoe UI", Inter, system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Mono", "Consolas", "SFMono-Regular", ui-monospace, monospace;
+  --font-manuscript: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+
+  --text-title: 28px;
+  --lh-title: 34px;
+  --text-body: 15px;
+  --lh-body: 22px;
+  --text-meta: 13px;
+  --lh-meta: 18px;
+
+  --space-1: 8px;
+  --space-2: 16px;
+  --space-3: 24px;
+  --space-4: 32px;
+  --space-5: 40px;
+
+  --sidebar-width: 208px;
+  --detail-width: 440px;
+  --row-height: 56px;
+  --radius: 8px;
+  --touch: 44px;
+
+  --shadow-panel: 0 0 0 1px var(--color-line);
+  --motion: 160ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion: 0ms;
+  }
+}

@@ -21,8 +21,15 @@ class Config:
     screenshots_dir: Path = Path("./screenshots")
     reports_dir: Path = Path("./reports")
     schedule_margin_minutes: int = 5
-    inter_post_delay_min: int = 20
-    inter_post_delay_max: int = 60
+    # 相邻篇排期间隔（分钟）；降风险默认 180
+    schedule_interval_minutes: int = 180
+    # 单次 publish 最多篇数
+    max_posts_per_run: int = 3
+    # 篇间停顿（秒）；降风险默认 1～2 小时
+    inter_post_delay_min: int = 3600
+    inter_post_delay_max: int = 7200
+    # 每篇提交成功后冷却（秒）
+    post_publish_cooldown_seconds: int = 180
     human_verify_timeout_seconds: int = 300
     review_wait_timeout_seconds: int = 300
     step_timeout_ms: int = 60000
@@ -30,15 +37,21 @@ class Config:
     headless: bool = False
     # False：强制不走系统代理（默认）；True：允许继承系统/环境代理
     use_system_proxy: bool = False
-    auto_comment_enabled: bool = True
+    # 是否允许 CDP 穿透点「定时发布」（默认关，降风险）
+    allow_cdp_publish_click: bool = False
+    # 打开浏览器后先在前台闲逛，再进发布页
+    warmup_browse_enabled: bool = True
+    warmup_browse_min_seconds: int = 45
+    warmup_browse_max_seconds: int = 90
+    # 自动自评默认关闭
+    auto_comment_enabled: bool = False
     auto_comment_only_when_published: bool = True
     auto_comment_text: str = (
         "我每日给大家分享热点信息，大家帮忙点点关注吧。"
         "喜欢这篇文章的朋友请点赞和转发，这对于作者是很大的鼓励和帮助！"
     )
-    # 定时发布成功后，注册本机任务：到「公开时间 + 余量」再自动评论
-    auto_comment_schedule_os_task: bool = True
-    auto_comment_delay_minutes_after_go_live: int = 5
+    auto_comment_schedule_os_task: bool = False
+    auto_comment_delay_minutes_after_go_live: int = 30
     project_root: Path = field(default_factory=Path.cwd)
 
     def browser_user_data_dir(self, account_alias: str | None = None) -> Path:
@@ -91,11 +104,16 @@ def load_config(path: Path | str | None = None) -> Config:
             setattr(cfg, key, _as_path(data[key], project_root))
     for key in (
         "schedule_margin_minutes",
+        "schedule_interval_minutes",
+        "max_posts_per_run",
         "inter_post_delay_min",
         "inter_post_delay_max",
+        "post_publish_cooldown_seconds",
         "human_verify_timeout_seconds",
         "review_wait_timeout_seconds",
         "step_timeout_ms",
+        "warmup_browse_min_seconds",
+        "warmup_browse_max_seconds",
     ):
         if key in data:
             setattr(cfg, key, int(data[key]))
@@ -105,6 +123,10 @@ def load_config(path: Path | str | None = None) -> Config:
         cfg.headless = bool(data["headless"])
     if "use_system_proxy" in data:
         cfg.use_system_proxy = bool(data["use_system_proxy"])
+    if "allow_cdp_publish_click" in data:
+        cfg.allow_cdp_publish_click = bool(data["allow_cdp_publish_click"])
+    if "warmup_browse_enabled" in data:
+        cfg.warmup_browse_enabled = bool(data["warmup_browse_enabled"])
     ac = data.get("auto_comment") or {}
     if isinstance(ac, dict):
         if "enabled" in ac:

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from publisher_store import atomic_write
+
 import json
 import time
 from pathlib import Path
@@ -71,7 +73,7 @@ class WeChatClient:
         self._token = token
         self._token_expires_at = expires_at
         path = token_cache_path()
-        path.write_text(
+        atomic_write(path,
             json.dumps(
                 {
                     "app_id": self.credentials.app_id,
@@ -81,7 +83,6 @@ class WeChatClient:
                 ensure_ascii=False,
                 indent=2,
             ),
-            encoding="utf-8",
         )
 
     def get_access_token(self, *, force_refresh: bool = False) -> str:
@@ -146,6 +147,22 @@ class WeChatClient:
     def draft_count(self) -> int:
         data = self._get("/cgi-bin/draft/count")
         return int(data.get("total_count", 0))
+
+    def draft_get(self, media_id: str) -> dict[str, Any]:
+        """获取草稿详情；不存在时微信通常返回 40007。"""
+        return self._post_json("/cgi-bin/draft/get", {"media_id": media_id})
+
+    def draft_exists(self, media_id: str) -> bool:
+        if not media_id:
+            return False
+        try:
+            data = self.draft_get(media_id)
+        except WeChatAPIError as exc:
+            # 40007 invalid media_id：草稿已删或不存在
+            if exc.errcode in {40007, 40014, 88001}:
+                return False
+            raise
+        return bool(data.get("news_item"))
 
     def material_count(self) -> dict[str, Any]:
         return self._get("/cgi-bin/material/get_materialcount")
@@ -277,6 +294,54 @@ class WeChatClient:
     # 兼容旧名
     def draft_add(self, **kwargs: Any) -> str:
         return self.draft_add_news(**kwargs)
+
+    def freepublish_batchget(
+        self,
+        *,
+        offset: int = 0,
+        count: int = 10,
+        no_content: int = 1,
+    ) -> dict[str, Any]:
+        """获取已成功发布的消息列表（需认证；返回 article_id，不含 msgid）。"""
+        count = max(1, min(20, int(count)))
+        return self._post_json(
+            "/cgi-bin/freepublish/batchget",
+            {
+                "offset": int(offset),
+                "count": count,
+                "no_content": 1 if no_content else 0,
+            },
+        )
+
+    def datacube_getarticleread(self, begin_date: str, end_date: str) -> dict[str, Any]:
+        """某日各篇阅读（仅支持查 1 天；数据自 2025-11-01）。"""
+        return self._post_json(
+            "/datacube/getarticleread",
+            {"begin_date": begin_date, "end_date": end_date},
+        )
+
+    def datacube_getarticleshare(self, begin_date: str, end_date: str) -> dict[str, Any]:
+        """某日各篇分享（仅支持查 1 天；数据自 2025-11-01）。"""
+        return self._post_json(
+            "/datacube/getarticleshare",
+            {"begin_date": begin_date, "end_date": end_date},
+        )
+
+    def datacube_getbizsummary(self, begin_date: str, end_date: str) -> dict[str, Any]:
+        """账号发表内容概况（最长 30 天；数据自 2025-11-01）。"""
+        return self._post_json(
+            "/datacube/getbizsummary",
+            {"begin_date": begin_date, "end_date": end_date},
+        )
+
+    def datacube_getarticletotaldetail(
+        self, begin_date: str, end_date: str
+    ) -> dict[str, Any]:
+        """按发表日取单篇详细累计（入参仅 1 天；发表后最多 30 天）。"""
+        return self._post_json(
+            "/datacube/getarticletotaldetail",
+            {"begin_date": begin_date, "end_date": end_date},
+        )
 
     def probe_egress_ip(self) -> str:
         """探测当前客户端出口（同样强制直连）。"""

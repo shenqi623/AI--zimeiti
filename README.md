@@ -4,12 +4,63 @@
 
 > 远程仓库：[github.com/shenqi623/AI--zimeiti](https://github.com/shenqi623/AI--zimeiti)
 
+> [第三阶段 Cursor 需求单](docs/PHASE-3-CURSOR.md) · 小红书已停用，历史记录仅供查询。下文提及的小红书安装和操作示例仅作归档。
+
+## Folio 本地发布工作台
+
+英文 Web 工作台，读取同一套 `publisher_store` 任务账本。界面文案为英文，中文稿件原样保留。默认 `FOLIO_SAFE_MODE=1`，开发/联调不会向真实平台发布或评论。
+
+```powershell
+scripts\start-folio.bat
+# 浏览器打开 http://127.0.0.1:8787/
+scripts\stop-folio.bat
+```
+
+详情见 [`dashboard/README.md`](dashboard/README.md)。相关测试：
+
+```powershell
+python -m pytest dashboard/api/tests -q
+```
+
+## 统一任务管理
+
+在仓库根目录运行。四个工具仍可在子目录单独启动，请保留根目录的 `publisher_store`。统一入口优先使用各子目录的 `.venv`，没有时使用当前 Python。传给 `run` 的相对路径从工具子目录解析。首次使用请按下方步骤安装各工具依赖。
+
+```powershell
+python main.py doctor
+python main.py sync
+python main.py status
+python main.py status --comments
+python main.py status --platform xhs --status needs_manual_check --json
+python main.py history 12
+python main.py run douyin preview --date 2026-12-14
+python main.py run toutiao --help
+python main.py run wechat --help
+```
+
+- `doctor` 只检查数据库和命令入口，不登录、不联网检查平台。`sync` 将抖音默认 state 目录中的日期 JSON 导入索引，可重复执行。
+- `data/publisher.db` 存放任务、状态历史和草稿 ID，已加入 Git 忽略。可设置绝对路径环境变量 `PUBLISHER_DB`，请让各命令和计划任务使用同一文件。独立安装的 wheel 默认使用用户目录下的 `.publisher/publisher.db`。备份时暂停任务，同时保留数据库、原状态文件和素材。
+- `status` 的平台名包括 `douyin`、`xhs`、`toutiao`、`weitoutiao`、`baijiahao`、`wechat_article`、`wechat_tietu`。状态反映本地记录，`submitted` 只表示已受理或已提交。公众号的 `submitted` 表示已创建草稿。
+- 抖音和小红书继续保留按账号、日期隔离的 JSON。原日期文件按其中记录的账号读取。文件缺失时可从数据库恢复篇目。Windows 计划任务继续负责延时评论，新任务带账号参数，存量任务不自动重建。
+- 抖音 `publish --dry-run` 可打开浏览器、填写页面并生成本地报告，不执行正式提交、评论或注册评论任务。平台仍可能自动保存编辑内容。
+
+### 提交异常后的核对
+
+1. 遇到 `needs_manual_check` 时先查平台后台。抖音还可以用 `python main.py verify 12` 核对单篇。这里的 12 为示例，请换成实际任务 ID。
+2. 确认已提交，运行 `python main.py resolve 12 submitted --confirmed`。公众号还需加 `--remote-id 实际草稿media_id`。仅在确认平台没有收到内容后，才运行 `python main.py resolve 12 failed --confirmed`。
+3. 抖音用 `python main.py retry 12` 重试已确认失败的单篇，保留原发布确认步骤。使用自定义素材路径时加 `--content-root`。其他平台重新运行原命令，公众号会按账号和内容复用创建成功的草稿。两种草稿只完成一种且另一种报错时，命令返回非零退出码。
+4. 头条提交后，待文章实际公开，再运行 `python main.py run toutiao mark "文章包绝对路径" --published-at "2026-12-14T10:00:00+08:00"`。替换为实际时间，省略时间则从确认时刻起算。旧版自动提交时间同样需要确认。百家号的 `--force` 只跳过等待时间，已有提交记录仍会拦截。
+
+### 本地测试
+
+安装四个项目依赖和 pytest 后，在根目录执行 `python -m pytest -q`。测试使用临时数据库和模拟平台调用。
+
 ## 仓库结构
 
 | 目录 | 平台 | 方式 | 说明 |
 |------|------|------|------|
 | [`douyin-publisher/`](./douyin-publisher/) | 抖音 | Playwright + 本机 Chrome | 图文定时发布、核对、延时自评 |
-| [`xiaohongshu-publisher/`](./xiaohongshu-publisher/) | 小红书 | Playwright | 图文笔记定时发布、核对、延时自评 |
+| [`xiaohongshu-publisher/`](./xiaohongshu-publisher/) | 小红书（已停用） | Playwright | 图文笔记定时发布、核对、延时自评 |
 | [`toutiao-publisher/`](./toutiao-publisher/) | 今日头条 + 百家号 | Chrome 后台 + 百家号 API | 长文 / 微头条；满 72h 可发百家号 |
 | [`gongzhonghao-piblisher/`](./gongzhonghao-piblisher/) | 微信公众号 | 官方 API | 图文 / 贴图草稿写入（强制直连） |
 | [`自动化测试/`](./自动化测试/) | 辅助脚本 | Playwright | 例如 Outlook 注册辅助等 |

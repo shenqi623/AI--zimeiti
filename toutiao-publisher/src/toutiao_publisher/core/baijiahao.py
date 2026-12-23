@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from publisher_store import digest, submission
+
 import json
 import re
 from pathlib import Path
@@ -11,7 +13,8 @@ import httpx
 from toutiao_publisher.core.article_dir import load_article_dir
 from toutiao_publisher.core.article_status import (
     check_first_publish_wait,
-    mark_baijiahao_published,
+    load_status,
+    mark_baijiahao_submitted,
 )
 from toutiao_publisher.core.config import AppConfig, load_config
 from toutiao_publisher.core.content import to_html
@@ -76,6 +79,11 @@ def publish_article_dir(
             "未配置百家号凭证。请在 toutiao.config.toml 的 [baijiahao] 填写 app_id / app_token。"
         )
 
+    bundle = load_article_dir(article_dir, cfg, title_override=title)
+    article_dir = bundle.root_dir
+    prior = load_status(article_dir).baijiahao
+    if prior.submitted_at or prior.published_at or prior.article_id:
+        raise RuntimeError("本目录已有百家号记录，已阻止重复提交")
     if not force:
         ok, msg = check_first_publish_wait(article_dir, bjh.first_publish_wait_hours)
         if not ok:
@@ -85,7 +93,6 @@ def publish_article_dir(
         # force 时仍提示，但不拦截
         print(f"[force] {msg}")
 
-    bundle = load_article_dir(article_dir, cfg, title_override=title)
     if not bundle.has_long or bundle.content_file is None:
         raise FileNotFoundError(
             f"百家号发布需要长文正文，当前包无长文: {article_dir}"
@@ -113,28 +120,33 @@ def publish_article_dir(
         "cover_images": cover_images,
     }
 
-    with httpx.Client(timeout=60.0) as client:
-        resp = client.post(
-            PUBLISH_URL,
-            content=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers={"Content-Type": "application/json; charset=utf-8"},
+    key = ("baijiahao", str(bjh.app_id), digest(bjh_title, html))
+    with submission(key, bjh_title) as finish:
+        with httpx.Client(timeout=60.0) as client:
+            resp = client.post(
+                PUBLISH_URL,
+                content=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers={"Content-Type": "application/json; charset=utf-8"},
+            )
+            resp.raise_for_status()
+            data = resp.json()
+
+        errno = data["errno"]
+        if errno != 0:
+            finish("failed", errno=errno)
+            raise RuntimeError(f"百家号发布失败: errno={errno}, errmsg={data.get('errmsg')}")
+
+        article_id = ""
+        if isinstance(data.get("data"), dict):
+            article_id = str(data["data"].get("article_id", ""))
+
+        mark_baijiahao_submitted(
+            article_dir,
+            title=bjh_title,
+            article_id=article_id,
         )
-        resp.raise_for_status()
-        data = resp.json()
 
-    errno = data.get("errno", -1)
-    if errno != 0:
-        raise RuntimeError(f"百家号发布失败: errno={errno}, errmsg={data.get('errmsg')}")
-
-    article_id = ""
-    if isinstance(data.get("data"), dict):
-        article_id = str(data["data"].get("article_id", ""))
-
-    mark_baijiahao_published(
-        article_dir,
-        title=bjh_title,
-        article_id=article_id,
-    )
+        finish("submitted", article_id=article_id)
 
     result = {
         "ok": True,

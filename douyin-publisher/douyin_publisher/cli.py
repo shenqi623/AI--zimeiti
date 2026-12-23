@@ -1,6 +1,8 @@
-"""命令行入口：login / check / preview / publish / verify。"""
+"""命令行入口：login / check / preview / publish / verify / stats。"""
 
 from __future__ import annotations
+
+from publisher_store import exclusive, pack_hash, account_suffix, duplicate_post
 
 import argparse
 import asyncio
@@ -44,6 +46,12 @@ from douyin_publisher.schedule import (
 )
 from douyin_publisher.session import LoginRequiredError, check_login, ensure_logged_in, login_interactive
 from douyin_publisher.state import BatchState, PostState, load_state, save_state
+from douyin_publisher.stats_collector import collect_stats
+from douyin_publisher.stats_schedule import (
+    query_windows_stats_task,
+    register_windows_stats_task,
+    unregister_windows_stats_task,
+)
 from douyin_publisher.verifier import title_already_scheduled, verify_one
 
 EXIT_OK = 0
@@ -117,7 +125,39 @@ def build_parser() -> argparse.ArgumentParser:
         help="若未到点则等待到 comment_at 再发",
     )
 
+    p_stats = sub.add_parser("stats", help="采集创作者中心数据到本地 JSON（发给 Grok 复盘）")
+    p_stats.add_argument(
+        "--date",
+        default="today",
+        help='快照日期 YYYY-MM-DD，或 "today"（默认 today）',
+    )
+    p_stats.add_argument("--account", default=None)
+
+    p_ss = sub.add_parser(
+        "stats-schedule",
+        help="注册/删除/查询每日 stats 采集的 Windows 计划任务",
+    )
+    p_ss.add_argument(
+        "action",
+        choices=("install", "remove", "status"),
+        help="install=注册每日任务, remove=删除, status=查询",
+    )
+    p_ss.add_argument("--account", default=None)
+    p_ss.add_argument(
+        "--time",
+        default=None,
+        help='每日执行时间 HH:MM（默认读 config stats_schedule.time，当前 12:10）',
+    )
+
     return parser
+
+
+def _resolve_stats_date(value: str) -> str:
+    text = (value or "today").strip().lower()
+    if text in {"today", "今日", "今天"}:
+        return now_shanghai().strftime("%Y-%m-%d")
+    datetime.strptime(text, "%Y-%m-%d")  # validate
+    return text
 
 
 async def _plan_auto_comment(session, st: PostState, pack, cfg: AppConfig) -> None:
@@ -169,10 +209,14 @@ async def _plan_auto_comment(session, st: PostState, pack, cfg: AppConfig) -> No
             post_id=pack.post_id,
             comment_at=ensure_tz(datetime.fromisoformat(st.comment_at)),
             project_root=PROJECT_ROOT,
+            account=cfg.account_alias,
         )
         print(f"{pack.post_id}: {msg}")
         if ok:
-            st.comment_task_name = f"douyin-comment-{pack.content_date}-{pack.post_id}"
+            st.comment_task_name = f"douyin-comment-{pack.content_date}-{pack.post_id}{account_suffix(cfg.account_alias)}"
+        else:
+            st.comment_status = "registration_failed"
+            st.comment_error = msg
     elif not st.content_id:
         print(f"{pack.post_id}: 无作品 ID，跳过注册计划任务")
 
@@ -269,17 +313,35 @@ async def _async_publish(args: argparse.Namespace, cfg: AppConfig) -> int:
                 print("已取消。")
                 return EXIT_CANCEL
 
-    batch = load_state(cfg.state_dir, args.date)
+        # 确认可能等了较久：原排期若已不足「当前+2小时」，平台会拒收并显示默认时间
+        sched_fail = False
+        for pack, sched in zip(packs, schedules, strict=True):
+            ok, msg = validate_schedule_window(
+                sched.scheduled_at, cfg, include_safety=False
+            )
+            if not ok:
+                print(f"[排期错误] {pack.post_id}: {msg}")
+                sched_fail = True
+        if sched_fail:
+            print("确认后时间已推移，原排期不再满足平台窗口。请重新运行 publish（会按当前时间重算）。")
+            return EXIT_VALIDATION
+
+    batch = load_state(cfg.state_dir, args.date, account)
+    def persist():
+        if not args.dry_run:
+            save_state(cfg.state_dir, batch)
+
     batch.account_alias = account
     batch.confirm_token = token
     for pack, sched in zip(packs, schedules, strict=True):
         st = batch.get(pack.post_id) or PostState(post_id=pack.post_id)
+        if batch.should_skip(pack.post_id):
+            continue
         st.title = pack.title
+        st.content_hash = pack_hash(pack)
         st.scheduled_at = to_iso_shanghai(sched.scheduled_at)
-        if st.status not in {"submitted", "verified"}:
-            st.status = "pending"
         batch.upsert(st)
-    save_state(cfg.state_dir, batch)
+    persist()
 
     logger = create_run_logger(cfg.logs_dir, args.date)
     results: list[PostResult] = []
@@ -299,6 +361,13 @@ async def _async_publish(args: argparse.Namespace, cfg: AppConfig) -> int:
                     warnings=[c.message for c in pack.warnings] + sched.warnings,
                 )
 
+                if st.status == "needs_manual_check" or (st.content_hash and st.content_hash != pack_hash(pack)):
+                    result.needs_manual = True
+                    result.submit_result = "暂停提交，请先 verify 核对原作品及素材"
+                    print(pack.post_id, result.submit_result)
+                    results.append(result)
+                    exit_code = EXIT_PUBLISH
+                    continue
                 if batch.should_skip(pack.post_id):
                     print(f"跳过已提交篇目: {pack.post_id}")
                     result.submit_result = f"跳过({st.status})"
@@ -306,9 +375,20 @@ async def _async_publish(args: argparse.Namespace, cfg: AppConfig) -> int:
                     results.append(result)
                     continue
 
+                duplicate = duplicate_post(batch.posts, st)
+                if duplicate:
+                    st.status = "needs_manual_check"
+                    st.error = f"素材与本批次 {duplicate} 相同，已阻止重复提交"
+                    result.submit_result = st.error
+                    result.needs_manual = True
+                    exit_code = EXIT_PUBLISH
+                    persist()
+                    results.append(result)
+                    continue
+
                 print(f"\n=== 处理 {pack.post_id}: {pack.title} ===")
                 # 重试前检查是否已存在
-                if st.retries > 0 or st.status == "needs_manual_check":
+                if st.retries > 0:
                     already = await title_already_scheduled(
                         session, pack.title, pack.verify.get("expect_status") or cfg.expect_status
                     )
@@ -316,7 +396,7 @@ async def _async_publish(args: argparse.Namespace, cfg: AppConfig) -> int:
                         print(f"{pack.post_id} 作品管理页已有定时记录，跳过提交。")
                         st.status = "submitted"
                         batch.upsert(st)
-                        save_state(cfg.state_dir, batch)
+                        persist()
                         result.submit_result = "已存在，跳过"
                         v = await verify_one(session, pack, cfg, cfg.screenshots_dir)
                         result.verify_result = v.message
@@ -326,12 +406,18 @@ async def _async_publish(args: argparse.Namespace, cfg: AppConfig) -> int:
                         results.append(result)
                         continue
 
+                def before_submit():
+                    st.status = "needs_manual_check"
+                    batch.upsert(st)
+                    persist()
+
                 outcome = await publish_one(
                     session,
                     pack,
                     cfg,
                     logger,
-                    dry_run=dry_run,
+                    dry_run=dry_run or pack.publish_mode == "dry_run",
+                    before_submit=before_submit,
                     screenshots_dir=cfg.screenshots_dir,
                 )
                 result.submit_result = outcome.message or outcome.status
@@ -345,6 +431,8 @@ async def _async_publish(args: argparse.Namespace, cfg: AppConfig) -> int:
                 elif outcome.ok and outcome.status == "submitted":
                     st.status = "submitted"
                     st.submitted_at = datetime.now().isoformat(timespec="seconds")
+                    batch.upsert(st)
+                    persist()
                     # 核对
                     if pack.verify.get("open_manager_after_publish", True) and not dry_run:
                         v = await verify_one(session, pack, cfg, cfg.screenshots_dir)
@@ -356,6 +444,7 @@ async def _async_publish(args: argparse.Namespace, cfg: AppConfig) -> int:
                             result.screenshot = str(v.screenshot)
                             st.screenshot_path = str(v.screenshot)
                         if v.duplicate:
+                            st.status = "needs_manual_check"
                             result.needs_manual = True
                             result.errors.append(v.message)
                             exit_code = EXIT_PUBLISH
@@ -365,18 +454,20 @@ async def _async_publish(args: argparse.Namespace, cfg: AppConfig) -> int:
                         elif v.status == "needs_manual_check":
                             st.status = "needs_manual_check"
                             result.needs_manual = True
+                            exit_code = EXIT_PUBLISH
                         else:
-                            st.status = "failed"
+                            st.status = "needs_manual_check"
                             result.errors.append(v.message)
                             exit_code = EXIT_PUBLISH
-                    # 无论核对是否完美，只要已提交就安排评论任务
-                    await _plan_auto_comment(session, st, pack, cfg)
+                    if st.status == "verified":
+                        await _plan_auto_comment(session, st, pack, cfg)
                 else:
-                    st.status = outcome.status  # type: ignore[assignment]
+                    if st.status != "needs_manual_check":
+                        st.status = outcome.status
                     st.error = outcome.message
                     st.retries += 1
                     result.errors.append(outcome.message)
-                    if outcome.status == "needs_manual_check":
+                    if st.status == "needs_manual_check":
                         result.needs_manual = True
                         exit_code = EXIT_PUBLISH
                         # 短信验证未完成等：先看管理页是否其实已提交
@@ -392,11 +483,11 @@ async def _async_publish(args: argparse.Namespace, cfg: AppConfig) -> int:
                                 await _plan_auto_comment(session, st, pack, cfg)
                             elif not args.continue_on_error:
                                 batch.upsert(st)
-                                save_state(cfg.state_dir, batch)
+                                persist()
                                 results.append(result)
                                 print(
                                     f"{pack.post_id} 需人工处理（{outcome.message}），已停止后续篇目。"
-                                    "完成浏览器验证后可重跑 publish；或加 --continue-on-error。"
+                                    "请运行 verify 核对后再决定是否补发。"
                                 )
                                 for rest in packs[idx + 1 :]:
                                     results.append(
@@ -423,7 +514,7 @@ async def _async_publish(args: argparse.Namespace, cfg: AppConfig) -> int:
                                 await _plan_auto_comment(session, st, pack, cfg)
                             elif not args.continue_on_error:
                                 batch.upsert(st)
-                                save_state(cfg.state_dir, batch)
+                                persist()
                                 results.append(result)
                                 print(f"{pack.post_id} 失败，停止后续篇目。可用 --continue-on-error 继续。")
                                 for rest in packs[idx + 1 :]:
@@ -440,8 +531,11 @@ async def _async_publish(args: argparse.Namespace, cfg: AppConfig) -> int:
                                     )
                                 break
 
+                if st.comment_status in {"failed", "registration_failed"}:
+                    exit_code = EXIT_PUBLISH
+                    result.errors.append(st.comment_error or "评论安排失败")
                 batch.upsert(st)
-                save_state(cfg.state_dir, batch)
+                persist()
                 results.append(result)
 
                 if (
@@ -468,7 +562,7 @@ async def _async_publish(args: argparse.Namespace, cfg: AppConfig) -> int:
 async def _async_verify(args: argparse.Namespace, cfg: AppConfig) -> int:
     account, packs, schedules = _prepare_batch(args, cfg)
     apply_schedules(packs, schedules)
-    batch = load_state(cfg.state_dir, args.date)
+    batch = load_state(cfg.state_dir, args.date, account)
     results: list[PostResult] = []
     exit_code = EXIT_OK
 
@@ -477,16 +571,23 @@ async def _async_verify(args: argparse.Namespace, cfg: AppConfig) -> int:
             await ensure_logged_in(session, cfg)
             for pack, sched in zip(packs, schedules, strict=True):
                 print(f"核对 {pack.post_id}: {pack.title}")
-                v = await verify_one(session, pack, cfg, cfg.screenshots_dir)
                 st = batch.get(pack.post_id) or PostState(post_id=pack.post_id, title=pack.title)
-                st.scheduled_at = to_iso_shanghai(sched.scheduled_at)
+                # 核对必须用发布时写入的定时，不能按当前时间重算
+                if st.scheduled_at:
+                    pack.scheduled_at = ensure_tz(datetime.fromisoformat(st.scheduled_at))
+                v = await verify_one(session, pack, cfg, cfg.screenshots_dir)
+                if st.content_hash and st.content_hash != pack_hash(pack):
+                    print(f"{pack.post_id} 素材已变化，保留原状态")
+                    exit_code = EXIT_PUBLISH
+                    continue
+                st.scheduled_at = st.scheduled_at or to_iso_shanghai(sched.scheduled_at)
                 if v.status == "verified":
                     st.status = "verified"
                     st.verified_at = datetime.now().isoformat(timespec="seconds")
                 elif v.status == "needs_manual_check":
                     st.status = "needs_manual_check"
                 else:
-                    st.status = "failed"
+                    st.status = "needs_manual_check"
                     exit_code = EXIT_PUBLISH
                 if v.screenshot:
                     st.screenshot_path = str(v.screenshot)
@@ -502,7 +603,7 @@ async def _async_verify(args: argparse.Namespace, cfg: AppConfig) -> int:
                     PostResult(
                         post_id=pack.post_id,
                         title=pack.title,
-                        scheduled_at=format_scheduled_at(sched.scheduled_at),
+                        scheduled_at=format_scheduled_at(pack.scheduled_at or sched.scheduled_at),
                         validation="通过" if pack.ok else "失败",
                         submit_result=st.status,
                         verify_result=v.message,
@@ -527,7 +628,7 @@ async def _async_verify(args: argparse.Namespace, cfg: AppConfig) -> int:
 
 async def _async_comment(args: argparse.Namespace, cfg: AppConfig) -> int:
     account = args.account or cfg.account_alias
-    batch = load_state(cfg.state_dir, args.date)
+    batch = load_state(cfg.state_dir, args.date, account)
     batch.account_alias = account
     wanted = _parse_posts(args.posts)
     post_ids = wanted or sorted(batch.posts.keys())
@@ -589,6 +690,7 @@ async def _async_comment(args: argparse.Namespace, cfg: AppConfig) -> int:
                         post_id=post_id,
                         project_root=PROJECT_ROOT,
                         task_name=st.comment_task_name,
+                        account=account,
                     )
                     st.comment_task_name = None
                     print(f"{post_id}: {clean_msg}")
@@ -629,6 +731,66 @@ async def _async_comment(args: argparse.Namespace, cfg: AppConfig) -> int:
     return exit_code
 
 
+async def _async_stats(args: argparse.Namespace, cfg: AppConfig) -> int:
+    date = _resolve_stats_date(args.date)
+    account = args.account or cfg.account_alias
+    cfg.account_alias = account
+    cfg.ensure_dirs()
+    print(f"采集账号 {account} 的数据快照 → {cfg.stats_dir / f'douyin-stats-{date}.json'}")
+    print("请勿与 publish 同时运行（共用同一登录态浏览器目录）。")
+    if cfg.no_proxy:
+        disable_system_proxy_env()
+        print("已禁用代理（与发布相同：清环境变量 + Chrome --no-proxy-server）。")
+    try:
+        async with launch_browser(cfg, account) as session:
+            await ensure_logged_in(session, cfg)
+            snap, out = await collect_stats(session, cfg, date=date)
+    except LoginRequiredError as exc:
+        print(str(exc))
+        return EXIT_LOGIN
+    except Exception as exc:  # noqa: BLE001
+        print(f"采集失败: {exc}")
+        return EXIT_PUBLISH
+
+    print(f"已写入: {out}")
+    print(
+        f"账号粉丝={snap.account.fans} | "
+        f"近7日播放={snap.account.last_7d.plays} | "
+        f"作品={len(snap.posts)} | 评论={len(snap.comments)}"
+    )
+    extras = snap.quality.get("comment_count_extra") or {}
+    if extras:
+        print(f"后台评论计数少于实采 {len(extras)} 篇（空内容评论等），已写入 quality.comment_count_extra")
+    if (not snap.quality["list_complete"] or snap.quality["comment_gaps"]
+            or snap.quality["missing_overview"] or snap.quality["errors"]
+            or any(p.missing_fields for p in snap.posts)):
+        print("采集不完整，详见 JSON 中的 quality 和 missing_fields")
+        return EXIT_PUBLISH
+    return EXIT_OK
+
+
+def cmd_stats_schedule(args: argparse.Namespace, cfg: AppConfig) -> int:
+    account = args.account or cfg.account_alias
+    time_hhmm = args.time or cfg.stats_schedule_time
+    if args.action == "install":
+        if not cfg.stats_schedule_enabled and not args.time:
+            print("config 中 stats_schedule.enabled=false；仍继续注册（显式 install）。")
+        ok, msg = register_windows_stats_task(
+            project_root=PROJECT_ROOT,
+            account=account,
+            time_hhmm=time_hhmm,
+        )
+        print(msg)
+        return EXIT_OK if ok else EXIT_PUBLISH
+    if args.action == "remove":
+        ok, msg = unregister_windows_stats_task(project_root=PROJECT_ROOT, account=account)
+        print(msg)
+        return EXIT_OK if ok else EXIT_PUBLISH
+    ok, msg = query_windows_stats_task(account)
+    print(msg)
+    return EXIT_OK if ok else EXIT_VALIDATION
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -643,12 +805,20 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_async_check(cfg, account))
     if args.command == "preview":
         return cmd_preview(args, cfg)
-    if args.command == "publish":
-        return asyncio.run(_async_publish(args, cfg))
-    if args.command == "verify":
-        return asyncio.run(_async_verify(args, cfg))
-    if args.command == "comment":
-        return asyncio.run(_async_comment(args, cfg))
+    if args.command == "stats":
+        cfg.account_alias = account
+        # stats 的 date 可能是 today；锁用解析后的日历日
+        lock_date = _resolve_stats_date(args.date)
+        with exclusive("douyin", lock_date):
+            return asyncio.run(_async_stats(args, cfg))
+    if args.command == "stats-schedule":
+        return cmd_stats_schedule(args, cfg)
+
+    handlers = {"publish": _async_publish, "verify": _async_verify, "comment": _async_comment}
+    if args.command in handlers:
+        cfg.account_alias = account
+        with exclusive("douyin", args.date):
+            return asyncio.run(handlers[args.command](args, cfg))
 
     parser.print_help()
     return EXIT_VALIDATION

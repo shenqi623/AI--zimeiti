@@ -89,6 +89,30 @@ class CommentPublisher:
             "请检查 long_publish.json / 作品链接是否抓错。"
         )
 
+    def _body_hint_mismatch_message(
+        self, page: Page, expected_body_hint: Optional[str]
+    ) -> Optional[str]:
+        """微头条无标题：打开页后用正文指纹校验。"""
+        want = re.sub(r"\s+", "", (expected_body_hint or "").strip())
+        if len(want) < 8:
+            return None
+        key = want[: min(14, len(want))]
+        try:
+            compact = page.evaluate(
+                """() => {
+                  const body = (document.body && document.body.innerText) || '';
+                  return body.replace(/\\s+/g, '').slice(0, 4000);
+                }"""
+            )
+        except Exception:
+            compact = ""
+        if key in (compact or ""):
+            return None
+        return (
+            f"打开的页面与预期微头条不符（未找到正文指纹「{key}…」），已中止评论。"
+            "请检查 wtt_publish.json 指纹或稍后重试。"
+        )
+
     def post(
         self,
         *,
@@ -247,7 +271,7 @@ class CommentPublisher:
         }
         return summary
 
-    def post_by_titles(
+    def post_by_targets(
         self,
         *,
         targets: list[dict],
@@ -256,9 +280,11 @@ class CommentPublisher:
         keep_browser_open: bool = False,
         stop_on_fatal: bool = False,
     ) -> dict:
-        """按标题/正文片段在作品管理定位作品，再打开前台评论。
+        """按定位信息在作品管理找作品，再打开前台评论。
 
-        targets 项：{"title": str, "kind": "long"|"wtt"}；wtt 的 title 为正文片段。
+        targets:
+          - long: {"kind":"long","title":"..."}
+          - wtt:  {"kind":"wtt","head":"...","mid":"...","tail":"..."} 正文指纹（无标题）
         """
         body = (text or "").strip()
         if not body:
@@ -267,15 +293,28 @@ class CommentPublisher:
         for t in targets or []:
             if not isinstance(t, dict):
                 continue
-            title = str(t.get("title") or "").strip()
             kind = str(t.get("kind") or "long").strip().lower()
-            if not title:
-                continue
             if kind not in ("long", "wtt"):
                 kind = "long"
-            cleaned.append({"title": title, "kind": kind})
+            if kind == "long":
+                title = str(t.get("title") or "").strip()
+                if not title:
+                    continue
+                cleaned.append({"kind": "long", "title": title})
+            else:
+                head = str(t.get("head") or t.get("title") or "").strip()
+                if len(re.sub(r"\s+", "", head)) < 8:
+                    continue
+                cleaned.append(
+                    {
+                        "kind": "wtt",
+                        "head": head,
+                        "mid": str(t.get("mid") or "").strip(),
+                        "tail": str(t.get("tail") or "").strip(),
+                    }
+                )
         if not cleaned:
-            raise ValueError("没有可用于定位的标题")
+            raise ValueError("没有可用于定位的长文标题或微头条正文指纹")
 
         items: list[dict] = []
         fatal = False
@@ -301,24 +340,26 @@ class CommentPublisher:
                 )
 
             for i, target in enumerate(cleaned, start=1):
-                title = target["title"]
                 kind = target["kind"]
-                label = "长文" if kind == "long" else "微头条"
-                print(f"\n[{i}/{len(cleaned)}] 按{label}标题定位 → {title[:40]}…")
+                if kind == "long":
+                    label = "长文标题"
+                    tip = target["title"][:40]
+                else:
+                    label = "微头条正文指纹"
+                    tip = target["head"][:40]
+                print(f"\n[{i}/{len(cleaned)}] 按{label}定位 → {tip}…")
                 try:
-                    content_url = self._resolve_front_url_by_title(
-                        page, auth, title=title, kind=kind
-                    )
+                    content_url = self._resolve_front_url_by_target(page, auth, target)
                     if not content_url:
                         item = {
                             "ok": False,
                             "pinned": False,
                             "already_exists": False,
                             "url": None,
-                            "title": title,
                             "kind": kind,
                             "message": (
-                                f"作品管理中未找到可打开的{label}（仍在审核或标题不匹配）。"
+                                f"作品管理中未找到可打开的作品（仍在审核或"
+                                f"{'标题' if kind == 'long' else '正文指纹'}不匹配）。"
                                 "可稍后再试，或手动 comment post --url"
                             ),
                             "fatal": False,
@@ -329,21 +370,21 @@ class CommentPublisher:
 
                     resolved_urls.append(content_url)
                     print(f"  定位到：{content_url}")
-                    # 长文用标题校验；微头条用片段校验（页面未必含完整标题）
-                    hint = title if kind == "long" else title[:12]
+                    expected = target["title"] if kind == "long" else None
+                    body_hint = target.get("head") if kind == "wtt" else None
                     ok, msg, pinned, already = self._post_on_page(
                         page,
                         content_url=content_url,
                         text=body,
                         pin=pin,
-                        expected_title=hint if kind == "long" else None,
+                        expected_title=expected,
+                        expected_body_hint=body_hint,
                     )
                     item = {
                         "ok": ok,
                         "pinned": pinned if ok else False,
                         "already_exists": already,
                         "url": content_url,
-                        "title": title,
                         "kind": kind,
                         "message": msg,
                         "fatal": False,
@@ -368,7 +409,6 @@ class CommentPublisher:
                         "pinned": False,
                         "already_exists": False,
                         "url": None,
-                        "title": title,
                         "kind": kind,
                         "message": err,
                         "fatal": True,
@@ -402,27 +442,35 @@ class CommentPublisher:
             "fail_count": fail_n,
             "text_chars": len(body),
             "pin": pin,
-            "by_title": True,
+            "by_target": True,
             "urls": resolved_urls,
             "items": items,
         }
 
-    def _resolve_front_url_by_title(
+    # 兼容旧名
+    def post_by_titles(self, **kwargs) -> dict:
+        return self.post_by_targets(**kwargs)
+
+    def _resolve_front_url_by_target(
         self,
         page: Page,
         auth: ToutiaoPublisher,
-        *,
-        title: str,
-        kind: str,
+        target: dict,
     ) -> Optional[str]:
-        """评论时按标题在作品管理取链（仅匹配行内）。"""
+        """评论时定位前台链：长文按标题，微头条按正文指纹。"""
+        kind = target.get("kind")
         if kind == "wtt":
             from toutiao_publisher.core.weitoutiao import WeitoutiaoPublisher
 
             wtt = WeitoutiaoPublisher(profile_dir=self.profile_dir, debug=self.debug)
-            return wtt.find_weitoutiao_public_url_by_snippet(page, title)
+            return wtt.find_weitoutiao_public_url_by_fingerprint(
+                page,
+                head=str(target.get("head") or ""),
+                mid=str(target.get("mid") or ""),
+                tail=str(target.get("tail") or ""),
+            )
 
-        # 可能仍在 mp 后台，先确保登录态可用
+        title = str(target.get("title") or "")
         url = auth.resolve_article_url_by_title(page, title)
         if url and is_public_content_url(url):
             return url
@@ -436,6 +484,7 @@ class CommentPublisher:
         text: str,
         pin: bool,
         expected_title: Optional[str] = None,
+        expected_body_hint: Optional[str] = None,
     ) -> tuple[bool, str, bool, bool]:
         """返回 (ok, message, pinned, already_exists)。"""
         safe_goto(page, content_url)
@@ -449,6 +498,11 @@ class CommentPublisher:
         if mismatch:
             self._shot(page, "fail_title_mismatch")
             return False, mismatch, False, False
+
+        body_mismatch = self._body_hint_mismatch_message(page, expected_body_hint)
+        if body_mismatch:
+            self._shot(page, "fail_body_mismatch")
+            return False, body_mismatch, False, False
 
         # 前台登录与后台创作者登录不是一回事（同账号也可能缺 www cookie）
         if self._needs_front_login(page):

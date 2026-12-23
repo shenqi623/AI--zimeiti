@@ -4,6 +4,10 @@
 !.env.example
 *.local.toml
 .wechat-mp-data/
+vx-sheet-*.json
+*-service-account*.json
+**/secrets/
+*.pem
 __pycache__/
 *.py[cod]
 *.egg-info/

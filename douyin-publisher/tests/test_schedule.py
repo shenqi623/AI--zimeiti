@@ -10,6 +10,7 @@ from douyin_publisher.schedule import (
     compute_schedules,
     earliest_allowed,
     make_confirm_token,
+    platform_earliest,
     validate_schedule_window,
     verify_confirm_token,
 )
@@ -91,3 +92,15 @@ def test_earliest_includes_safety():
     cfg = AppConfig(schedule_min_ahead_minutes=120, schedule_safety_minutes=5)
     now = datetime(2026, 12, 13, 9, 0, tzinfo=TZ)
     assert earliest_allowed(cfg, now) == datetime(2026, 12, 13, 11, 5, tzinfo=TZ)
+    assert platform_earliest(cfg, now) == datetime(2026, 12, 13, 11, 0, tzinfo=TZ)
+
+
+def test_runtime_check_allows_safety_slip():
+    """排期按 12:49 算出后，1 分钟后仍满足平台 2 小时，提交前不应误杀。"""
+    cfg = AppConfig(schedule_min_ahead_minutes=120, schedule_safety_minutes=5)
+    scheduled = datetime(2026, 12, 21, 12, 49, tzinfo=TZ)
+    later = datetime(2026, 12, 21, 10, 45, tzinfo=TZ)
+    ok_safe, _ = validate_schedule_window(scheduled, cfg, now=later, include_safety=True)
+    ok_plat, msg = validate_schedule_window(scheduled, cfg, now=later, include_safety=False)
+    assert not ok_safe
+    assert ok_plat, msg

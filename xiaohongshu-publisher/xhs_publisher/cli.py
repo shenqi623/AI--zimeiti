@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from publisher_store import exclusive, pack_hash, job_dir, duplicate_post
+
 import argparse
 import random
 import sys
@@ -9,7 +11,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from xhs_publisher.browser import BrowserSession
+from xhs_publisher.browser import BrowserSession, warmup_browse
 from xhs_publisher.commenter import post_own_comment
 from xhs_publisher.config import Config, load_config
 from xhs_publisher.content_pack import load_day_packs
@@ -127,6 +129,7 @@ def _build_parser() -> argparse.ArgumentParser:
     unsched = sub.add_parser("unschedule-comments", help="取消已注册的评论定时任务")
     unsched.add_argument("--date", required=True)
     unsched.add_argument("--posts", default=None)
+    unsched.add_argument("--account", default=None)
     return p
 
 
@@ -145,7 +148,8 @@ def _register_comment_os_jobs(
     )
     jobs = schedule_comment_jobs(
         project_root=cfg.project_root,
-        state_dir=cfg.state_dir,
+        state_dir=job_dir(cfg.state_dir, cfg.account_alias),
+        account=cfg.account_alias,
         content_date=content_date,
         items=items,
         delay_minutes=delay,
@@ -157,6 +161,13 @@ def _register_comment_os_jobs(
         print(f"[{job.post_id}] 评论定时任务: {job.status} — {job.message}")
         print(f"         计划执行: {job.run_at}")
     return jobs
+
+
+def _record_job(ps, job):
+    ps.comment_due_at = job.run_at
+    ps.comment_task_name = job.task_name
+    ps.comment_status = "registration_failed" if job.status == "failed" else "pending"
+    ps.comment_error = job.message if job.status != "registered" else None
 
 
 def _apply_comment_result(ps: PostState, result) -> None:
@@ -180,7 +191,8 @@ def _apply_comment_result(ps: PostState, result) -> None:
 def _cleanup_after_comment(cfg: Config, content_date: str, post_id: str, result_status: str) -> None:
     ok, msg = cleanup_comment_job(
         project_root=cfg.project_root,
-        state_dir=cfg.state_dir,
+        state_dir=job_dir(cfg.state_dir, cfg.account_alias),
+        account=cfg.account_alias,
         content_date=content_date,
         post_id=post_id,
         final_status="done",
@@ -275,6 +287,7 @@ def _prepare_batch(cfg: Config, args: argparse.Namespace):
         ready_at=ready_at,
         use_default_slots=bool(getattr(args, "use_default_slots", False)),
         margin_minutes=cfg.schedule_margin_minutes,
+        interval_minutes=cfg.schedule_interval_minutes,
     )
     token = build_confirm_token(args.date, packs, schedules)
     return packs, schedules, token, content_root
@@ -302,6 +315,27 @@ def cmd_preview(cfg: Config, args: argparse.Namespace) -> int:
 def cmd_publish(cfg: Config, args: argparse.Namespace) -> int:
     cfg.ensure_dirs()
     packs, schedules, token, _ = _prepare_batch(cfg, args)
+
+    max_posts = max(1, int(getattr(cfg, "max_posts_per_run", 3) or 3))
+    if len(packs) > max_posts:
+        print(
+            f"降风险：本批 {len(packs)} 篇，单次最多处理 {max_posts} 篇"
+            f"（config.max_posts_per_run）。其余请改天或分次发布。"
+        )
+        packs = list(packs[:max_posts])
+        schedules = list(schedules[:max_posts])
+        token = build_confirm_token(args.date, packs, schedules)
+
+    if not cfg.auto_comment_enabled:
+        print("自动自评已关闭（auto_comment.enabled=false）；需要时请偶尔手写、换说法。")
+    if not cfg.allow_cdp_publish_click:
+        print("CDP 强制点击已关闭；shadow 点不到时请人手点「定时发布」。")
+    print(
+        f"篇间停顿 {cfg.inter_post_delay_min}–{cfg.inter_post_delay_max}s，"
+        f"排期间隔 {cfg.schedule_interval_minutes} 分钟，"
+        f"发布后冷却 {cfg.post_publish_cooldown_seconds}s。"
+    )
+
     table = render_preview_table(args.date, packs, schedules, token)
     print(table)
     save_preview_report(cfg.reports_dir, args.date, packs, schedules, token)
@@ -328,17 +362,24 @@ def cmd_publish(cfg: Config, args: argparse.Namespace) -> int:
             return EXIT_CANCEL
 
     account = args.account or packs[0].account_alias or cfg.account_alias
-    batch = load_state(cfg.state_dir, args.date)
+    cfg.account_alias = account
+
+    batch = load_state(cfg.state_dir, args.date, account)
+    def persist():
+        if not args.dry_run:
+            save_state(cfg.state_dir, batch)
+
     batch.account_alias = account
     batch.confirm_token = token
     for pack, sched in zip(packs, schedules):
         ps = batch.get(pack.post_id)
+        if ps.should_skip_publish():
+            continue
         ps.title = pack.title
+        ps.content_hash = pack_hash(pack)
         ps.scheduled_at = fmt_iso(sched.scheduled_at)
         ps.confirm_token = token
-        if not ps.should_skip_publish() and ps.status == "pending":
-            pass
-    save_state(cfg.state_dir, batch)
+    persist()
 
     logger = RunLogger(cfg.logs_dir, args.date)
     results: list[dict] = []
@@ -352,6 +393,15 @@ def cmd_publish(cfg: Config, args: argparse.Namespace) -> int:
             print(f"登录失效: {login_status.message}")
             logger.log(step="login_check", result="failed", error=login_status.message)
             return EXIT_LOGIN
+
+        # 登录检查后先闲逛，避免打开就直奔发布页
+        if not args.dry_run:
+            try:
+                warmup_browse(session.page, cfg)
+                logger.log(step="warmup_browse", result="ok")
+            except Exception as exc:  # noqa: BLE001
+                print(f"[闲逛] 异常（忽略并继续）: {exc}")
+                logger.log(step="warmup_browse", result="failed", error=str(exc))
 
         for idx, (pack, sched) in enumerate(zip(packs, schedules)):
             ps = batch.get(pack.post_id)
@@ -367,26 +417,44 @@ def cmd_publish(cfg: Config, args: argparse.Namespace) -> int:
                 "duplicate": False,
             }
 
+            trial = args.dry_run or pack.publish_mode == "dry_run"
             if ps.should_skip_publish():
+                if ps.status == "needs_manual_check" or (ps.content_hash and ps.content_hash != pack_hash(pack)):
+                    had_publish_error = True
+                    result_row["needs_manual"] = True
+                    result_row["note"] = "请先核对原作品及素材"
                 print(f"[{pack.post_id}] 状态={ps.status}，跳过")
                 result_row["submit_result"] = "skipped"
                 result_row["verify_result"] = ps.status
-                result_row["note"] = "已提交/已核对，跳过"
+                result_row["note"] = result_row["note"] or "已提交/已核对，跳过"
                 results.append(result_row)
                 logger.log(post_id=pack.post_id, step="skip", result="skipped")
+                continue
+
+            duplicate = duplicate_post(batch.posts, ps)
+            if duplicate:
+                ps.status = "needs_manual_check"
+                ps.error = f"素材与本批次 {duplicate} 相同，已阻止重复提交"
+                result_row.update(submit_result=ps.status, note=ps.error, needs_manual=True)
+                results.append(result_row)
+                had_publish_error = True
+                persist()
                 continue
 
             # 幂等：提交前先看笔记管理是否已有
             try:
                 existing = count_by_title(session.page, pack.title)
             except Exception as exc:  # noqa: BLE001
-                existing = 0
-                logger.log(
-                    post_id=pack.post_id,
-                    step="precheck",
-                    result="warning",
-                    error=str(exc),
-                )
+                had_publish_error = True
+                ps.status = "failed"
+                ps.error = f"查重失败，未提交: {exc}"
+                persist()
+                result_row.update(submit_result="precheck_failed", note=ps.error)
+                results.append(result_row)
+                logger.log(post_id=pack.post_id, step="precheck", result="failed", error=str(exc))
+                if not args.continue_on_error:
+                    break
+                continue
             if existing >= 1:
                 print(f"[{pack.post_id}] 笔记管理页已存在该标题，跳过提交，改为核对")
                 v = verify_note(
@@ -417,7 +485,14 @@ def cmd_publish(cfg: Config, args: argparse.Namespace) -> int:
                 result_row["screenshot"] = ps.screenshot_path
                 result_row["needs_manual"] = v.status == "needs_manual_check" or v.duplicate
                 result_row["duplicate"] = v.duplicate
-                # 已存在同样要排队评论（此前漏掉，导致整批无定时评论任务）
+                if v.duplicate or not v.ok or v.status == "needs_manual_check":
+                    ps.status = "needs_manual_check"
+                    had_publish_error = True
+                if trial or ps.status != "verified":
+                    results.append(result_row)
+                    if not trial:
+                        persist()
+                    continue
                 if (
                     cfg.auto_comment_enabled
                     and cfg.auto_comment_schedule_os_task
@@ -450,65 +525,20 @@ def cmd_publish(cfg: Config, args: argparse.Namespace) -> int:
                     )
                     result_row.update(cinfo)
                 results.append(result_row)
-                save_state(cfg.state_dir, batch)
+                persist()
                 continue
 
             print(f"[{pack.post_id}] 开始发布 → {fmt(sched.scheduled_at)}")
             logger.log(post_id=pack.post_id, step="publish_start", result="ok")
 
-            # 单篇最多重试 1 次；重试前再查笔记管理
-            attempt_result = None
-            # 只自动重试 1 次，避免反复暂存堆满草稿箱
-            for attempt in range(2):
-                if attempt > 0:
-                    print(f"[{pack.post_id}] 第 {attempt + 1} 次尝试（将尽量不恢复旧草稿）…")
-                    try:
-                        if count_by_title(session.page, pack.title) >= 1:
-                            print(f"[{pack.post_id}] 重试前发现已存在，不再提交")
-                            attempt_result = None
-                            # 走核对
-                            break
-                    except Exception:
-                        pass
-                attempt_result = publish_one(
-                    session.page,
-                    pack,
-                    sched.scheduled_at,
-                    cfg,
-                    dry_run=bool(args.dry_run),
-                    content_date=args.date,
-                )
-                if attempt_result.ok:
-                    break
-                logger.log(
-                    post_id=pack.post_id,
-                    step=f"publish_attempt_{attempt}",
-                    result="failed",
-                    error=attempt_result.message,
-                    screenshot=str(attempt_result.screenshot) if attempt_result.screenshot else None,
-                )
+            def before_submit():
+                ps.status = "needs_manual_check"
+                persist()
 
-            if attempt_result is None:
-                # 已存在，核对
-                v = verify_note(
-                    session.page,
-                    title=pack.title,
-                    scheduled_at=sched.scheduled_at,
-                    config=cfg,
-                    content_date=args.date,
-                    post_id=pack.post_id,
-                )
-                ps.status = "verified" if v.ok and v.status == "verified" else (
-                    "needs_manual_check" if v.status == "needs_manual_check" else "submitted"
-                )
-                result_row["submit_result"] = "already_exists"
-                result_row["verify_result"] = v.status
-                result_row["note"] = v.message
-                result_row["screenshot"] = str(v.screenshot) if v.screenshot else None
-                results.append(result_row)
-                save_state(cfg.state_dir, batch)
-                continue
-
+            attempt_result = publish_one(
+                session.page, pack, sched.scheduled_at, cfg,
+                dry_run=trial, content_date=args.date, before_submit=before_submit,
+            )
             if not attempt_result.ok:
                 # 结果不明：先核对再决定
                 print(f"[{pack.post_id}] 提交异常，先核对笔记管理页…")
@@ -538,22 +568,25 @@ def cmd_publish(cfg: Config, args: argparse.Namespace) -> int:
                         )
                         result_row["duplicate"] = v.duplicate
                         results.append(result_row)
-                        save_state(cfg.state_dir, batch)
-                        if not args.continue_on_error and not v.ok:
+                        persist()
+                        if not v.ok or v.duplicate or ps.status == "needs_manual_check":
                             had_publish_error = True
-                            break
+                            if not args.continue_on_error:
+                                break
                         continue
                 except Exception as exc:  # noqa: BLE001
                     logger.log(post_id=pack.post_id, step="verify_after_fail", result="failed", error=str(exc))
 
-                ps.status = "failed"
+                if ps.status != "needs_manual_check":
+                    ps.status = "failed"
                 ps.error = attempt_result.message
                 ps.screenshot_path = str(attempt_result.screenshot) if attempt_result.screenshot else None
-                result_row["submit_result"] = "failed"
+                result_row["submit_result"] = ps.status
+                result_row["needs_manual"] = ps.status == "needs_manual_check"
                 result_row["note"] = attempt_result.message
                 result_row["screenshot"] = ps.screenshot_path
                 results.append(result_row)
-                save_state(cfg.state_dir, batch)
+                persist()
                 had_publish_error = True
                 logger.log(
                     post_id=pack.post_id,
@@ -567,13 +600,13 @@ def cmd_publish(cfg: Config, args: argparse.Namespace) -> int:
                     break
                 continue
 
-            ps.status = "filled" if args.dry_run else "submitted"
-            ps.submitted_at = fmt_iso(datetime.now(BJ))
+            ps.status = "filled" if trial else "submitted"
+            ps.submitted_at = None if trial else fmt_iso(datetime.now(BJ))
             ps.error = None
             ps.screenshot_path = str(attempt_result.screenshot) if attempt_result.screenshot else None
-            result_row["submit_result"] = "dry_run" if args.dry_run else "submitted"
+            result_row["submit_result"] = "dry_run" if trial else "submitted"
             result_row["screenshot"] = ps.screenshot_path
-            save_state(cfg.state_dir, batch)
+            persist()
             logger.log(
                 post_id=pack.post_id,
                 step="publish",
@@ -581,7 +614,7 @@ def cmd_publish(cfg: Config, args: argparse.Namespace) -> int:
                 screenshot=ps.screenshot_path,
             )
 
-            if args.dry_run:
+            if trial:
                 result_row["verify_result"] = "skipped_dry_run"
                 results.append(result_row)
             else:
@@ -605,12 +638,13 @@ def cmd_publish(cfg: Config, args: argparse.Namespace) -> int:
                     result_row["needs_manual"] = True
                     had_publish_error = True
                 elif v.status == "needs_manual_check":
+                    had_publish_error = True
                     ps.status = "needs_manual_check"
                     result_row["needs_manual"] = True
                 elif v.ok:
                     ps.status = "verified"
                 else:
-                    ps.status = "failed"
+                    ps.status = "needs_manual_check"
                     had_publish_error = True
                 ps.verify_status = v.page_status
                 ps.verify_count = v.count
@@ -629,9 +663,8 @@ def cmd_publish(cfg: Config, args: argparse.Namespace) -> int:
                 )
 
                 # 核对后：已公开则立刻评论；否则登记到点评论任务
-                if cfg.auto_comment_enabled and (
-                    v.ok or v.status == "needs_manual_check" or v.page_status == "已发布"
-                ):
+                persist()
+                if cfg.auto_comment_enabled and ps.status == "verified":
                     if v.page_status == "已发布":
                         cinfo = _maybe_auto_comment(
                             page=session.page,
@@ -680,21 +713,36 @@ def cmd_publish(cfg: Config, args: argparse.Namespace) -> int:
                             ).strip("；")
 
                 results.append(result_row)
-                save_state(cfg.state_dir, batch)
+                persist()
+
+                # 提交并核对后多停一会儿，再去做下一篇
+                cooldown = max(0, int(getattr(cfg, "post_publish_cooldown_seconds", 0) or 0))
+                if cooldown and not trial:
+                    print(f"[{pack.post_id}] 发布后冷却 {cooldown}s…")
+                    time.sleep(cooldown)
 
                 if not v.ok and not args.continue_on_error and v.status != "needs_manual_check":
                     print(f"[{pack.post_id}] 核对失败，停止后续篇目。")
                     break
 
-            # 篇间停顿
+            # 篇间停顿（小时级，降低批量特征）
             if idx < len(packs) - 1 and not args.dry_run:
                 delay = random.randint(cfg.inter_post_delay_min, cfg.inter_post_delay_max)
-                print(f"等待 {delay}s 后处理下一篇…")
+                mins = delay / 60
+                print(f"等待 {delay}s（约 {mins:.0f} 分钟）后处理下一篇…")
                 time.sleep(delay)
 
     if comment_job_items and not args.dry_run:
         print("\n正在注册「公开后自动评论」本机定时任务…")
-        _register_comment_os_jobs(cfg, args.date, comment_job_items)
+        jobs = _register_comment_os_jobs(cfg, args.date, comment_job_items)
+        for job in jobs:
+            _record_job(batch.get(job.post_id), job)
+            if job.status == "failed":
+                had_publish_error = True
+                for row in results:
+                    if row["post_id"] == job.post_id:
+                        row.update(comment_result="registration_failed", comment_note=job.message)
+        persist()
 
     md, js = write_result_report(cfg.reports_dir, args.date, results)
     print(f"\n结果报告: {md}")
@@ -710,7 +758,8 @@ def cmd_verify(cfg: Config, args: argparse.Namespace) -> int:
     cfg.ensure_dirs()
     packs, schedules, _, _ = _prepare_batch(cfg, args)
     account = args.account or packs[0].account_alias or cfg.account_alias
-    batch = load_state(cfg.state_dir, args.date)
+    cfg.account_alias = account
+    batch = load_state(cfg.state_dir, args.date, account)
     results = []
     had_error = False
 
@@ -732,8 +781,12 @@ def cmd_verify(cfg: Config, args: argparse.Namespace) -> int:
             )
             print(f"[{pack.post_id}] {v.status}: {v.message} (count={v.count})")
             ps = batch.get(pack.post_id)
+            if ps.content_hash and ps.content_hash != pack_hash(pack):
+                print(f"{pack.post_id} 素材已变化，保留原状态")
+                had_error = True
+                continue
             ps.title = pack.title
-            ps.scheduled_at = fmt_iso(sched.scheduled_at)
+            ps.scheduled_at = ps.scheduled_at or fmt_iso(sched.scheduled_at)
             ps.verify_status = v.page_status
             ps.verify_count = v.count
             if v.screenshot:
@@ -775,7 +828,8 @@ def cmd_comment(cfg: Config, args: argparse.Namespace) -> int:
 
     packs, schedules, _, _ = _prepare_batch(cfg, args)
     account = args.account or packs[0].account_alias or cfg.account_alias
-    batch = load_state(cfg.state_dir, args.date)
+    cfg.account_alias = account
+    batch = load_state(cfg.state_dir, args.date, account)
     logger = RunLogger(cfg.logs_dir, args.date)
     results: list[dict] = []
     had_error = False
@@ -791,6 +845,10 @@ def cmd_comment(cfg: Config, args: argparse.Namespace) -> int:
 
         for pack, sched in zip(packs, schedules):
             ps = batch.get(pack.post_id)
+            if ps.content_hash and ps.content_hash != pack_hash(pack):
+                print(f"{pack.post_id} 素材已变化，停止评论")
+                had_error = True
+                continue
             ps.title = pack.title or ps.title
             if pack.title:
                 ps.title = pack.title
@@ -848,7 +906,9 @@ def cmd_comment(cfg: Config, args: argparse.Namespace) -> int:
 def cmd_schedule_comments(cfg: Config, args: argparse.Namespace) -> int:
     cfg.ensure_dirs()
     packs, schedules, _, _ = _prepare_batch(cfg, args)
-    batch = load_state(cfg.state_dir, args.date)
+    account = args.account or packs[0].account_alias or cfg.account_alias
+    cfg.account_alias = account
+    batch = load_state(cfg.state_dir, args.date, account)
     items: list[tuple[str, str, datetime]] = []
     for pack, sched in zip(packs, schedules):
         ps = batch.get(pack.post_id)
@@ -868,38 +928,33 @@ def cmd_schedule_comments(cfg: Config, args: argparse.Namespace) -> int:
         cfg, args.date, items, delay_minutes=args.delay_minutes
     )
     failed = [j for j in jobs if j.status == "failed"]
+    for job in jobs:
+        _record_job(batch.get(job.post_id), job)
+    save_state(cfg.state_dir, batch)
     return EXIT_PUBLISH if failed else EXIT_OK
 
 
 def cmd_unschedule_comments(cfg: Config, args: argparse.Namespace) -> int:
     posts = _parse_posts(args.posts)
-    results = unschedule_comment_jobs(cfg.state_dir, args.date, posts)
+    results = unschedule_comment_jobs(job_dir(cfg.state_dir, cfg.account_alias), args.date, posts)
     if not results:
         print("没有可取消的评论任务记录")
         return EXIT_OK
+    batch = load_state(cfg.state_dir, args.date, cfg.account_alias)
     for post_id, ok, msg in results:
+        ps = batch.get(post_id)
+        if ok and not ps.should_skip_comment():
+            ps.comment_status = "cancelled"
+            ps.comment_task_name = None
+            ps.comment_error = None
         print(f"[{post_id}] {'OK' if ok else 'FAIL'} — {msg}")
+    save_state(cfg.state_dir, batch)
     return EXIT_OK if all(ok for _, ok, _ in results) else EXIT_PUBLISH
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = _build_parser()
-    args = parser.parse_args(argv)
-    cfg = load_config(args.config)
-    if getattr(args, "account", None):
-        cfg.account_alias = args.account
-
-    commands = {
-        "login": cmd_login,
-        "check": cmd_check,
-        "preview": cmd_preview,
-        "publish": cmd_publish,
-        "verify": cmd_verify,
-        "comment": cmd_comment,
-        "schedule-comments": cmd_schedule_comments,
-        "unschedule-comments": cmd_unschedule_comments,
-    }
-    return commands[args.command](cfg, args)
+    print("Xiaohongshu is disabled. Historical records are read-only.", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":

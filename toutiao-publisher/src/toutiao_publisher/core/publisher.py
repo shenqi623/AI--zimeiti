@@ -1,5 +1,7 @@
 ﻿from __future__ import annotations
 
+from publisher_store import digest, submission
+
 import re
 import time
 from pathlib import Path
@@ -169,7 +171,10 @@ class ToutiaoPublisher:
                     ),
                 }
             else:
-                self._publish_article(page)
+                key = ("toutiao", str(self.profile_dir.resolve()), digest(payload.title, payload.content))
+                with submission(key, payload.title) as finish:
+                    self._publish_article(page)
+                    finish("submitted")
                 page.wait_for_timeout(3000)
                 self._shot(page, "published")
                 # 发布时不抓前台链接（审核中易误抓）；延时评论按标题定位
@@ -180,7 +185,7 @@ class ToutiaoPublisher:
                     "title": payload.title,
                     "url": None,
                     "article_url": None,
-                    "message": "已发布（不抓取前台链接；延时评论按标题定位）",
+                    "message": "已提交，待确认公开时间",
                 }
 
             if payload.keep_browser_open:
@@ -1817,54 +1822,21 @@ class ToutiaoPublisher:
         self._shot(page, "verify_ok")
 
     def _publish_article(self, page: Page) -> None:
-        """正式发布：适配新版底栏「发布」与旧版「预览并发布」；确认弹层可选；失败自动重试。"""
+        """一次提交后只观察结果。超时需核对，避免重复点击。"""
         self._dismiss_blocking_panels(page)
         self._shot(page, "before_publish_click")
-
-        last_toasts: list[str] = []
-        for attempt in range(1, 4):
-            if attempt > 1:
-                print(f"发布未确认，第 {attempt} 次重试…")
-                self._dismiss_blocking_panels(page)
-                page.wait_for_timeout(600)
-
-            how = self._click_publish_entry(page)
-            if not how:
-                self._shot(page, "publish_button_missing")
-                raise RuntimeError("未找到底栏「发布」或「预览并发布」按钮")
-            print(f"已点击发布入口（{how}）")
-            page.wait_for_timeout(700)
-            self._shot(page, f"after_publish_click_{attempt}")
-
-            # 弹层可能延迟；也可能无二次确认直接提交
-            outcome = self._await_publish_outcome(page, timeout_ms=8_000)
-            if outcome == "confirmed":
-                print("已点确认发布")
-                page.wait_for_timeout(1500)
+        if not self._click_publish_entry(page):
+            raise RuntimeError("未找到发布入口，请人工核对")
+        outcome = self._await_publish_outcome(page, timeout_ms=8_000)
+        if outcome == "submitted":
+            return
+        if outcome == "confirmed":
+            for _ in range(15):
+                page.wait_for_timeout(1000)
                 if self._looks_published_or_left_editor(page) or self._publish_success_toast(page):
                     return
-                page.wait_for_timeout(2500)
-                if self._looks_published_or_left_editor(page) or self._publish_success_toast(page):
-                    return
-                last_toasts = self._visible_toast_texts(page)
-                continue
-            if outcome == "submitted":
-                print("已提交发布（无二次确认或已跳转）")
-                return
-
-            last_toasts = self._visible_toast_texts(page)
-            if last_toasts:
-                print(f"发布后页面提示: {last_toasts}")
-            # 仍停在编辑页：入口没点中或校验拦截 → 重试
-
-        hints = self._visible_action_texts(page)
-        toasts = last_toasts or self._visible_toast_texts(page)
         self._shot(page, "confirm_publish_fail")
-        extra = f"；页面提示: {toasts}" if toasts else ""
-        raise RuntimeError(
-            "发布失败：多次点击后仍未出现确认弹层，也未检测到提交成功"
-            f"；可见操作文案: {hints[:40]}{extra}"
-        )
+        raise RuntimeError("发布结果未知，请在作品管理核对，已停止自动重试")
 
     def _dismiss_blocking_panels(self, page: Page) -> None:
         """关掉创作助手等可能挡住底栏按钮的侧栏。"""
@@ -2090,8 +2062,6 @@ class ToutiaoPublisher:
         """仅在明确离开编辑页或出现成功提示时视为已提交（避免侧栏文案误判）。"""
         url = (page.url or "").lower()
         if "/manage/" in url:
-            return True
-        if "profile_v4" in url and "/graphic/publish" not in url:
             return True
         return bool(
             page.evaluate(

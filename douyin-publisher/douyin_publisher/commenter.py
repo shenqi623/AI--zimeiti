@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from publisher_store import account_suffix
+
 import asyncio
 import re
 import subprocess
@@ -351,6 +353,7 @@ def register_windows_comment_task(
     comment_at: datetime,
     project_root: Path,
     python_exe: str | None = None,
+    account: str = "deve",
 ) -> tuple[bool, str]:
     """注册 Windows 一次性计划任务，到点执行 comment 命令。"""
     if sys.platform != "win32":
@@ -360,13 +363,13 @@ def register_windows_comment_task(
         return False, "评论时间已过，请直接运行 comment 命令"
 
     py = _resolve_python_exe(project_root, python_exe)
-    task_name = f"douyin-comment-{content_date}-{post_id}"
+    task_name = f"douyin-comment-{content_date}-{post_id}{account_suffix(account)}"
     scripts_dir = project_root / "scripts"
     logs_dir = project_root / "logs"
     scripts_dir.mkdir(parents=True, exist_ok=True)
     logs_dir.mkdir(parents=True, exist_ok=True)
 
-    cmd_path = scripts_dir / f"comment-{content_date}-{post_id}.cmd"
+    cmd_path = scripts_dir / f"comment-{content_date}-{post_id}{account_suffix(account)}.cmd"
     log_path = logs_dir / f"comment-task-{content_date}-{post_id}.log"
     # 写日志，避免计划任务静默失败后无从排查；优先用项目 venv
     cmd_body = (
@@ -374,7 +377,7 @@ def register_windows_comment_task(
         f'chcp 65001 >nul\r\n'
         f'cd /d "{project_root}"\r\n'
         f'echo ===== %date% %time% start {post_id} =====>> "{log_path}"\r\n'
-        f'"{py}" -m douyin_publisher comment --date {content_date} --posts {post_id} --force >> "{log_path}" 2>&1\r\n'
+        f'"{py}" -m douyin_publisher comment --date {content_date} --posts {post_id} --account "{account}" --wait >> "{log_path}" 2>&1\r\n'
         f'echo exit=%ERRORLEVEL%>> "{log_path}"\r\n'
         f'echo ===== %date% %time% end {post_id} =====>> "{log_path}"\r\n'
     )
@@ -422,9 +425,10 @@ def cleanup_windows_comment_task(
     post_id: str,
     project_root: Path,
     task_name: str | None = None,
+    account: str = "deve",
 ) -> tuple[bool, str]:
     """评论成功后删除 Windows 计划任务与对应 .cmd 脚本。"""
-    name = task_name or f"douyin-comment-{content_date}-{post_id}"
+    name = task_name or f"douyin-comment-{content_date}-{post_id}{account_suffix(account)}"
     notes: list[str] = []
     ok = True
 
@@ -453,7 +457,7 @@ def cleanup_windows_comment_task(
     else:
         notes.append("非 Windows，跳过删除计划任务")
 
-    cmd_path = project_root / "scripts" / f"comment-{content_date}-{post_id}.cmd"
+    cmd_path = project_root / "scripts" / f"comment-{content_date}-{post_id}{account_suffix(account)}.cmd"
     try:
         if cmd_path.exists():
             cmd_path.unlink()

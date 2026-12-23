@@ -1,0 +1,25 @@
+{
+  "collection_mode": "full",
+  "timezone": "Asia/Shanghai",
+  "trend_window_days": 2,
+  "recent_work_hours": 72,
+  "young_work_interval_days": 2,
+  "middle_work_interval_days": 7,
+  "old_work_interval_days": 30,
+  "checkpoints": [
+    1,
+    2,
+    3,
+    7,
+    30
+  ],
+  "daily_limit": 10,
+  "backlog_warning": 1,
+  "anomaly_threshold": 1,
+  "max_retries": 2,
+  "pause_seconds": 6,
+  "timeout_ms": 30000,
+  "shadow_validation_days": 7,
+  "sync_diff": false,
+  "max_pages": 100
+}

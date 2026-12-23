@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-import json
+from publisher_store import batch_path, read_batch, save_batch
+
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
@@ -25,6 +26,7 @@ VALID_STATUSES = {
 class PostState:
     post_id: str
     title: str = ""
+    content_hash: str = ""
     status: str = "pending"
     scheduled_at: str | None = None
     submitted_at: str | None = None
@@ -38,6 +40,8 @@ class PostState:
     # 成功或失败都只记一次，不再自动重试
     comment_status: str | None = None
     comment_at: str | None = None
+    comment_due_at: str | None = None
+    comment_task_name: str | None = None
     comment_url: str | None = None
     comment_error: str | None = None
 
@@ -74,15 +78,14 @@ class BatchState:
         return self.posts[post_id]
 
 
-def state_path(state_dir: Path, content_date: str) -> Path:
-    return Path(state_dir) / f"{content_date}.json"
+def state_path(state_dir: Path, content_date: str, account: str = "deve") -> Path:
+    return batch_path(Path(state_dir), content_date, account)
 
 
-def load_state(state_dir: Path, content_date: str) -> BatchState:
-    path = state_path(state_dir, content_date)
-    if not path.exists():
-        return BatchState(content_date=content_date)
-    data = json.loads(path.read_text(encoding="utf-8"))
+def load_state(state_dir: Path, content_date: str, account: str = "deve") -> BatchState:
+    data = read_batch("xhs", Path(state_dir), content_date, account)
+    if data is None:
+        return BatchState(content_date=content_date, account_alias=account)
     posts: dict[str, PostState] = {}
     for pid, pdata in (data.get("posts") or {}).items():
         cleaned = {k: v for k, v in pdata.items() if k in _POST_FIELD_NAMES}
@@ -101,7 +104,7 @@ def save_state(state_dir: Path, batch: BatchState) -> Path:
     state_dir = Path(state_dir)
     state_dir.mkdir(parents=True, exist_ok=True)
     batch.updated_at = fmt_iso(datetime.now(BJ))
-    path = state_path(state_dir, batch.content_date)
+    path = batch_path(Path(state_dir), batch.content_date, batch.account_alias)
     payload: dict[str, Any] = {
         "content_date": batch.content_date,
         "account_alias": batch.account_alias,
@@ -109,5 +112,5 @@ def save_state(state_dir: Path, batch: BatchState) -> Path:
         "updated_at": batch.updated_at,
         "posts": {pid: asdict(ps) for pid, ps in batch.posts.items()},
     }
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    save_batch("xhs", path, payload)
     return path

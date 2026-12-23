@@ -20,3 +20,17 @@ def default_data_dir() -> Path:
 
 def token_cache_path() -> Path:
     return default_data_dir() / "access_token.json"
+
+
+def browser_profile_dir(account_alias: str = "default") -> Path:
+    """公众平台 Playwright 持久化用户目录。"""
+    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in account_alias) or "default"
+    d = default_data_dir() / "browser" / safe
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def downloads_dir() -> Path:
+    d = default_data_dir() / "downloads"
+    d.mkdir(parents=True, exist_ok=True)
+    return d

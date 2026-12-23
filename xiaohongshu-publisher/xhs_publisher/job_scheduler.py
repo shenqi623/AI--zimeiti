@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from publisher_store import atomic_write, account_suffix
+
 import json
 import platform
 import subprocess
@@ -50,7 +52,7 @@ def save_jobs(state_dir: Path, content_date: str, jobs: list[CommentJob]) -> Pat
         "updated_at": fmt_iso(datetime.now(BJ)),
         "jobs": [asdict(j) for j in jobs],
     }
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write(path, json.dumps(payload, ensure_ascii=False, indent=2))
     return path
 
 
@@ -76,21 +78,23 @@ def _write_runner_script(
     post_id: str,
     python_exe: str,
     config_path: Path,
+    account: str = "deve",
 ) -> Path:
     scripts = project_root / "state" / "comment_runners"
     scripts.mkdir(parents=True, exist_ok=True)
-    script = scripts / f"{content_date}-{post_id}.cmd"
+    script = scripts / f"{content_date}-{post_id}{account_suffix(account)}.cmd"
     # 用 cmd 启动，保证有工作目录；日志追加到 logs
     log_file = project_root / "logs" / f"{content_date}-{post_id}-comment-task.log"
     log_file.parent.mkdir(parents=True, exist_ok=True)
     # --config 必须在子命令之前，否则 argparse 会报 unrecognized arguments
     lines = [
         "@echo off",
+        "chcp 65001 >nul",
         f'cd /d "{project_root}"',
         f'echo [%date% %time%] start comment {content_date} {post_id}>> "{log_file}"',
         (
             f'"{python_exe}" -m xhs_publisher '
-            f'--config "{config_path}" comment --date {content_date} --posts {post_id} '
+            f'--config "{config_path}" comment --date {content_date} --posts {post_id} --account "{account}" '
             f'>> "{log_file}" 2>&1'
         ),
         "set ERR=%ERRORLEVEL%",
@@ -173,6 +177,7 @@ def schedule_comment_jobs(
     python_exe: str | None = None,
     config_path: Path | None = None,
     register_os_task: bool = True,
+    account: str = "deve",
 ) -> list[CommentJob]:
     """为多篇笔记创建评论定时任务。"""
     python_exe = python_exe or sys.executable
@@ -183,7 +188,7 @@ def schedule_comment_jobs(
 
     for post_id, title, scheduled_at in items:
         run_at = compute_run_at(scheduled_at, delay_minutes=delay_minutes)
-        name = task_name_for(content_date, post_id)
+        name = task_name_for(content_date, post_id) + account_suffix(account)
         job = CommentJob(
             content_date=content_date,
             post_id=post_id,
@@ -194,7 +199,7 @@ def schedule_comment_jobs(
         )
 
         script = _write_runner_script(
-            project_root, content_date, post_id, python_exe, config_path
+            project_root, content_date, post_id, python_exe, config_path, account
         )
 
         if register_os_task and is_windows:
@@ -238,7 +243,10 @@ def unschedule_comment_jobs(
             ok, msg = unregister_windows_task(job.task_name)
         else:
             ok, msg = True, "非 Windows，仅从计划文件移除"
-        job.status = "cancelled"
+        if not ok:
+            kept.append(job)
+        else:
+            job.status = "cancelled"
         job.message = msg
         results.append((job.post_id, ok, msg))
     save_jobs(state_dir, content_date, kept)
@@ -251,19 +259,20 @@ def cleanup_comment_job(
     state_dir: Path,
     content_date: str,
     post_id: str,
+    account: str = "deve",
     final_status: str = "done",
     final_message: str = "",
 ) -> tuple[bool, str]:
     """评论执行完毕后清理：删 Windows 任务、更新 jobs 记录、去掉 runner 脚本。"""
     jobs = load_jobs(state_dir, content_date)
     target = next((j for j in jobs if j.post_id == post_id), None)
-    task_name = target.task_name if target else task_name_for(content_date, post_id)
+    task_name = target.task_name if target else task_name_for(content_date, post_id) + account_suffix(account)
 
     ok, msg = True, "无系统任务记录"
     if platform.system() == "Windows":
         ok, msg = unregister_windows_task(task_name)
 
-    runner = Path(project_root) / "state" / "comment_runners" / f"{content_date}-{post_id}.cmd"
+    runner = Path(project_root) / "state" / "comment_runners" / f"{content_date}-{post_id}{account_suffix(account)}.cmd"
     try:
         if runner.exists():
             runner.unlink()

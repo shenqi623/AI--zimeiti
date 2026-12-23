@@ -66,21 +66,25 @@ def _looks_logged_in(page: Page) -> bool:
 
 
 def check_login(page: Page, timeout_ms: int = 30000) -> LoginStatus:
+    # 先看创作者首页，尽量不直奔发布页
     page.goto(S.CREATOR_HOME, wait_until="domcontentloaded", timeout=timeout_ms)
     time.sleep(1.5)
     dismiss_popups(page)
     url = page.url
     if _looks_logged_in(page):
         return LoginStatus(True, "已登录", url)
-    # 尝试打开发布页再判断
-    page.goto(S.PUBLISH_URL_BASE, wait_until="domcontentloaded", timeout=timeout_ms)
-    time.sleep(1.5)
-    dismiss_popups(page)
-    url = page.url
-    if _looks_logged_in(page):
-        return LoginStatus(True, "已登录（发布页可访问）", url)
 
+    # 再用 cookie / 笔记管理页判断，避免无进「发布」
     if _has_login_cookies(page):
+        try:
+            page.goto(S.NOTE_MANAGER_URL, wait_until="domcontentloaded", timeout=timeout_ms)
+            time.sleep(1.2)
+            dismiss_popups(page)
+            url = page.url
+            if _looks_logged_in(page) and "login" not in (url or "").lower():
+                return LoginStatus(True, "已登录（笔记管理可访问）", url)
+        except Exception:
+            pass
         return LoginStatus(
             False,
             "登录已失效（被踢出或过期）。请重新运行: python -m xhs_publisher login --account deve",

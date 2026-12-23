@@ -21,6 +21,12 @@ class AppConfig:
     logs_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "logs")
     screenshots_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "screenshots")
     reports_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "reports")
+    stats_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "stats")
+    stats_recent_posts: int = 0  # 兼容旧配置；采集已改为拉全量
+    stats_detail_days: int = 3
+    # Windows 每日自动采集（schtasks）
+    stats_schedule_enabled: bool = True
+    stats_schedule_time: str = "12:10"
 
     title_max_chars: int = 20
     body_max_chars: int = 1000
@@ -70,6 +76,7 @@ class AppConfig:
             self.logs_dir,
             self.screenshots_dir,
             self.reports_dir,
+            self.stats_dir,
         ):
             path.mkdir(parents=True, exist_ok=True)
 
@@ -109,6 +116,16 @@ def _parse_auto_comment(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _parse_stats_schedule(raw: dict[str, Any]) -> dict[str, Any]:
+    ss = raw.get("stats_schedule")
+    if not isinstance(ss, dict):
+        ss = {}
+    return {
+        "stats_schedule_enabled": bool(ss.get("enabled", raw.get("stats_schedule_enabled", True))),
+        "stats_schedule_time": str(ss.get("time", raw.get("stats_schedule_time", "12:10"))),
+    }
+
+
 def load_config(path: Path | str | None = None) -> AppConfig:
     config_path = Path(path) if path else DEFAULT_CONFIG_PATH
     raw: dict[str, Any] = {}
@@ -131,6 +148,9 @@ def load_config(path: Path | str | None = None) -> AppConfig:
         logs_dir=_as_path(raw.get("logs_dir", "./logs"), base),
         screenshots_dir=_as_path(raw.get("screenshots_dir", "./screenshots"), base),
         reports_dir=_as_path(raw.get("reports_dir", "./reports"), base),
+        stats_dir=_as_path(raw.get("stats_dir", "./stats"), base),
+        stats_recent_posts=int(raw.get("stats_recent_posts", 20)),
+        stats_detail_days=int(raw.get("stats_detail_days", 3)),
         title_max_chars=int(raw.get("title_max_chars", 20)),
         body_max_chars=int(raw.get("body_max_chars", 1000)),
         images_max_count=int(raw.get("images_max_count", 30)),
@@ -153,6 +173,7 @@ def load_config(path: Path | str | None = None) -> AppConfig:
         browser_executable_path=str(raw.get("browser_executable_path", "") or ""),
         no_proxy=bool(raw.get("no_proxy", True)),
         **_parse_auto_comment(raw),
+        **_parse_stats_schedule(raw),
     )
     cfg.ensure_dirs()
     return cfg

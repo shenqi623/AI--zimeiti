@@ -1018,8 +1018,28 @@ def _page_shows_publish_success(page: Page) -> bool:
     return False
 
 
-def _click_publish(page: Page) -> None:
-    """点击底部「定时发布」——必须打进闭包 shadow 内的真按钮。"""
+def _wait_human_publish_click(page: Page, timeout_seconds: int = 180) -> bool:
+    """关键提交步骤留人手：等待用户点红色「定时发布」。"""
+    print(
+        "[发布] 请在浏览器中手动点击红色「定时发布」"
+        f"（等待最多 {timeout_seconds}s；降风险模式不自动 CDP）"
+    )
+    deadline = time.time() + timeout_seconds
+    while time.time() < deadline:
+        if _page_shows_publish_success(page):
+            print("[发布] 已检测到发布成功")
+            return True
+        if not _publish_still_on_editor(page):
+            print("[发布] 已离开发布编辑页，视为已提交")
+            return True
+        time.sleep(0.8)
+    return _page_shows_publish_success(page) or not _publish_still_on_editor(page)
+
+
+def _click_publish(page: Page, config: Config | None = None) -> None:
+    """点击底部「定时发布」。优先 shadow；CDP 仅在 allow_cdp_publish_click 时启用。"""
+    allow_cdp = bool(getattr(config, "allow_cdp_publish_click", False)) if config else False
+
     if _page_shows_publish_success(page):
         print("[发布] 页面已显示「发布成功」，跳过再次点击")
         return
@@ -1040,6 +1060,8 @@ def _click_publish(page: Page) -> None:
         legacy = page.locator(".publish-page-publish-btn button.bg-red, .publish-page-publish-btn button")
         el = _first_visible(legacy)
         if el is None:
+            if _wait_human_publish_click(page):
+                return
             raise RuntimeError("未找到发布按钮 xhs-publish-btn")
         el.click(timeout=5000)
         return
@@ -1057,32 +1079,37 @@ def _click_publish(page: Page) -> None:
 
     submit_text = (host.first.get_attribute("submit-text") or "").strip()
     if submit_text and submit_text != "定时发布":
-        print(f"[发布] 警告: submit-text={submit_text!r}，期望「定时发布」")
+        raise RuntimeError(f"预期定时发布，实际按钮为 {submit_text!r}，已停止")
 
     _safe_scroll_into_view(host.first, 3000)
     time.sleep(0.2)
 
-    # 方案 A：_sr 内部 button / 组件方法（实测最有效）
+    # 方案 A：_sr 内部 button / 组件方法
     result = _click_publish_via_shadow(page)
     print(f"[发布] shadow/方法点击: {result}")
     if result.get("ok"):
         return
 
-    # 方案 B：CDP 穿透 closed shadow 点右侧红钮
-    if _click_publish_via_cdp(page):
-        print("[发布] CDP 穿透点击已发送")
-        return
+    # 方案 B：CDP（默认关闭；高风险特征）
+    if allow_cdp:
+        if _click_publish_via_cdp(page):
+            print("[发布] CDP 穿透点击已发送")
+            return
+        time.sleep(0.5)
+        result = _click_publish_via_shadow(page)
+        print(f"[发布] 二次 shadow 点击: {result}")
+        if result.get("ok"):
+            return
+    else:
+        print("[发布] 已跳过 CDP（allow_cdp_publish_click=false）")
 
-    # 方案 C：再试一次 _sr（有时第一次 DOM 未就绪）
-    time.sleep(0.5)
-    result = _click_publish_via_shadow(page)
-    print(f"[发布] 二次 shadow 点击: {result}")
-    if result.get("ok"):
+    # 方案 C：人手点关键提交
+    if _wait_human_publish_click(page):
         return
 
     raise RuntimeError(
-        f"无法点击闭包 Shadow 内的发布按钮（{result}）。"
-        "请手动点一次红色「定时发布」确认页面是否可提交"
+        f"无法完成发布提交（shadow={result}）。"
+        "请手动点红色「定时发布」，或临时将 allow_cdp_publish_click 设为 true"
     )
 
 
@@ -1131,6 +1158,7 @@ def publish_one(
     config: Config,
     *,
     dry_run: bool = False,
+    before_submit=None,
     content_date: str | None = None,
 ) -> PublishResult:
     date = content_date or pack.content_date
@@ -1166,14 +1194,10 @@ def publish_one(
             shot = screenshot(page, config.screenshots_dir, date, f"{pack.post_id}-dry-run")
             return PublishResult(True, "filled", "dry-run：已填写未提交", shot, submitted=False)
 
-        _click_publish(page)
+        if before_submit:
+            before_submit()
+        _click_publish(page, config)
         time.sleep(1.5)
-        # 若第一次没跳走，再点一次（成功蒙层不算「仍在编辑页」）
-        if _publish_still_on_editor(page) and not _page_shows_publish_success(page):
-            print("[发布] 仍在编辑页，重试点击「定时发布」按钮…")
-            _click_publish(page)
-            time.sleep(1.5)
-
         ok = _wait_publish_success(page, timeout_seconds=25)
         shot = screenshot(
             page,
