@@ -63,7 +63,8 @@ def stale_history_ids(works, states, day, previous_failed=False):
     return forced
 
 
-def freeze(now, folder, ledger):
+def freeze_legacy(now, folder, ledger):
+    """Keep the last committed 09:00 freeze until v2 is explicitly enabled."""
     if (folder/"plan.json").exists():
         return
     with closing(inc.readonly(PRODUCTION)) as db:
@@ -103,7 +104,108 @@ def freeze(now, folder, ledger):
     save(folder/"plan.json",dict(day=str(now.date()),at=now.isoformat(),works=works,
          plan=tasks,backlog=backlog,baseline=g.digest(ledger),forced=sorted(forced),
          previous_observe_failed=failed,recovered=sorted(recovered),recovery=recovery,
-         trend_state=trend_state))
+         trend_state=trend_state, planner="legacy-head"))
+
+
+def freeze(now, folder, ledger):
+    if (folder/"plan.json").exists():
+        return
+    # Production 09:00 still calls this freeze first. Keep HEAD behavior unless v2 is explicit.
+    if os.getenv("WECHAT_SHADOW_V2") != "1" and not os.getenv("WECHAT_BASE_INPUTS"):
+        return freeze_legacy(now, folder, ledger)
+    with closing(inc.readonly(PRODUCTION)) as db:
+        works=eligible(g.get_works(db),inc.baseline(db,ACCOUNT,"production"))
+    failed=previous_observe_failed(now.date())
+    forced=stale_history_ids(works, ledger.get("scheduled") or {}, now.date(), failed)
+    from .trend_recovery import find_account_trend_files, load_state, missing_ranges, save_state, state_path
+    from .schedule_v2 import VERSION, catalog_ids, recover_gap, schedule_v2
+    from .plan_report import write_plan_detail, summarize
+    trend_file=state_path(BASE)
+    trend_state=load_state(trend_file)
+    last_active=set(trend_state.get("last_active_ids") or ledger.get("active") or [])
+    recovered=set()
+    recovery={"status":"空闲"}
+    latest_available=str(now.date()-timedelta(days=1))
+    missing=missing_ranges(trend_state.get("last_successful_trend_end") or "", latest_available)
+    aliases={}
+    try:
+        with closing(inc.readonly(PRODUCTION)) as src:
+            for wid, kind, value in src.execute("SELECT work_id, alias_kind, alias_value FROM mp_work_aliases"):
+                if kind in ("msgid","appmsgid","platform"):
+                    aliases[value]=wid
+            for wid, msgid in src.execute("SELECT work_id, msgid FROM mp_works"):
+                if msgid:
+                    aliases[msgid]=wid
+                    aliases[str(msgid).removesuffix("_1")]=wid
+    except Exception:
+        aliases={}
+    from .preflight import load_preflight
+    from .base_inputs import load_base_inputs, require_valid
+    base=load_base_inputs(folder)
+    if os.getenv("WECHAT_BASE_INPUTS") and (not base or not base.get("ok")):
+        raise RuntimeError("基础输入无效，禁止静默使用旧文件")
+    if base and base.get("ok") and base.get("files"):
+        preflight=require_valid(base, account=ACCOUNT)
+    else:
+        preflight=load_preflight(folder) or {}
+    files=find_account_trend_files()
+    if preflight.get("trend_file"):
+        files=[Path(preflight["trend_file"]), *files]
+    daily_active, interval_active = set(), set()
+    latest_one = None
+    waiting=set()
+    inventory={}
+    pending_new=[]
+    for row in preflight.get("inventory") or []:
+        try:
+            wid=inc.match(works, aliases, row)
+        except ValueError:
+            pending_new.append(row)
+            continue
+        if not wid:
+            pending_new.append(row)
+            continue
+        tip=str(row.get("collection_status") or row.get("data_tip") or "")
+        if "等待出数" in tip or "第二日" in tip:
+            waiting.add(wid)
+        else:
+            inventory[wid]={"opened": True}
+    for path in files:
+        try:
+            info=catalog_ids(path, works, aliases)
+        except Exception:
+            continue
+        if info.get("day_count")==1 and info.get("end")==latest_available:
+            latest_one=info
+        elif info.get("day_count")==2 and info.get("end")==latest_available:
+            interval_active |= set(info.get("active") or [])
+    if latest_one:
+        daily_active=set(latest_one.get("active") or [])
+    if failed or missing:
+        recovery=recover_gap(works, aliases, files, missing or [[latest_available, latest_available]],
+                             trend_state.get("last_successful_trend_end") or "")
+        recovered=set(recovery.get("recovered_ids") or [])
+        daily_active |= set(recovery.get("daily_active_ids") or [])
+        interval_active |= set(recovery.get("interval_active_ids") or [])
+        trend_state=dict(trend_state)
+        trend_state["missing_date_ranges"]=missing
+        trend_state["recovery_status"]=recovery.get("status")
+    risk=set()
+    if (failed or missing) and not daily_active:
+        risk |= last_active
+    tasks,backlog,details=schedule_v2(works, ledger["scheduled"], now, daily_active=daily_active,
+                                      interval_active=interval_active, last_active=last_active,
+                                      recovered=recovered, risk=risk, waiting=waiting, inventory=inventory)
+    write_plan_detail(folder/"plan_detail.csv", details)
+    freeze_complete=bool(latest_one) and not pending_new
+    save(folder/"plan.json",dict(day=str(now.date()),at=now.isoformat(),works=works,
+         plan=tasks,backlog=backlog,baseline=g.digest(ledger),forced=sorted(forced),
+         previous_observe_failed=failed,recovered=sorted(recovered),recovery=recovery,
+         trend_state=trend_state, planner=VERSION, summary=summarize(details, recovery, latest_one),
+         activity={"daily":sorted(daily_active),"interval":sorted(interval_active),"last_active":sorted(last_active)},
+         pending_new=pending_new, waiting=sorted(waiting), freeze_complete=freeze_complete,
+         inputs={"preflight": bool(preflight), "trend_file": (latest_one or {}).get("path") or preflight.get("trend_file") or "",
+                 "inventory_at": preflight.get("inventory_at") or "", "used_history_file": not bool(preflight)}))
 
 
 def sheets_check(folder):
@@ -337,7 +439,7 @@ def publish(folder, report, ledger):
         ledger["days"].append(str(day))
     ledger["last"]=str(day)
     from .trend_recovery import (
-        catalog_active_ids, find_tendency_files, load_state, mark_trend_failure,
+        catalog_active_ids, find_account_trend_files, load_state, mark_trend_failure,
         mark_trend_success, save_state, state_path,
     )
     trend_file=state_path(BASE)
@@ -346,7 +448,8 @@ def publish(folder, report, ledger):
     sheets_ok=not any("Sheets" in str(x) or "同步" in str(x) for x in (report.get("不合格原因") or []))
     trend_ok=False
     trend_info=None
-    files=[p for p in find_tendency_files() if "account_traffic" in p.name]
+    from .trend_recovery import find_account_trend_files
+    files=find_account_trend_files()
     if files:
         try:
             trend_info=catalog_active_ids(files[-1], {})
@@ -420,9 +523,43 @@ def publish(folder, report, ledger):
 def failure_reason(exc):
     if isinstance(exc, str):
         return exc[:140]
+    if isinstance(exc, FileNotFoundError):
+        missing = getattr(exc, "filename", None) or (exc.args[0] if exc.args else "")
+        return f"FileNotFoundError: {missing}"[:240]
     if isinstance(exc, ValueError) and "http" not in str(exc):
         return str(exc)[:140]
     return type(exc).__name__
+
+
+def production_download_folder(day, frozen_at):
+    files=[x for x in daily.web.downloads_dir().glob(day.strftime("%Y%m%d")+"_*") if x.is_dir()]
+    files=[x for x in files if x.name>=datetime.fromisoformat(frozen_at).strftime("%Y%m%d_%H%M%S")]
+    usable=[x for x in files if (x/"publish_meta.json").is_file()]
+    if usable:
+        usable.sort(key=lambda p: p.name)
+        return usable[-1], files
+    expected = (files[0]/"publish_meta.json") if files else daily.web.downloads_dir()/f"{day.strftime('%Y%m%d')}_*/publish_meta.json"
+    err = FileNotFoundError(f"缺少生产下载清单 {expected}")
+    err.filename = str(expected)
+    raise err
+
+
+def log_stage_error(folder, *, stage, exc, run_id="", attempt_id="", expected_file="", recovery_action=""):
+    import traceback
+    folder.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "exception_type": type(exc).__name__,
+        "exception_message": str(exc)[:400],
+        "traceback": traceback.format_exc()[-4000:],
+        "failed_stage": stage,
+        "expected_file": expected_file or getattr(exc, "filename", "") or "",
+        "actual_path": getattr(exc, "filename", "") or "",
+        "run_id": run_id,
+        "attempt_id": attempt_id,
+        "recovery_action": recovery_action,
+    }
+    save(folder/"stage_error.json", payload)
+    return payload
 
 
 def write_failure(folder, day, stage, exc):
@@ -431,8 +568,11 @@ def write_failure(folder, day, stage, exc):
     if path.exists():
         return load(path)
     reason=failure_reason(exc)
+    detail=log_stage_error(folder, stage=stage, exc=exc if not isinstance(exc, str) else RuntimeError(exc),
+                           recovery_action="保留失败证据，禁止伪造成功")
     report=dict(验证日期=str(day),合格=False,不合格原因=[f"{stage}: {reason}"],
                 不可核验样本=None,有效作品=None,实际完成阶段=stage,
+                异常详情=detail,
                 处理建议="查看本地日报与任务日志，修复后按失败阶段恢复",连续有效日=0)
     save(path, report)
     atomic_write(folder/"日报.md", "# 公众号 Shadow 验收日报\n\n- **验证日期**　"+str(day)+
@@ -480,7 +620,11 @@ def execute(action, codes):
     if action in ("enable","status"):
         print("start",ledger["start"],"paused",(BASE/"paused").exists(),"days",ledger["days"],"last",ledger.get("last"))
         return
-    if (BASE/"paused").exists() or (BASE/"final.json").exists() or str(day)<ledger["start"] or ledger.get("last")==str(day):
+    if (BASE/"paused").exists() or (BASE/"final.json").exists() or str(day)<ledger["start"]:
+        return
+    if ledger.get("last")==str(day):
+        if action in ("observe","attempt-observe"):
+            record_same_day_attempt(folder, day, codes, ledger)
         return
     folder.mkdir(exist_ok=True)
     if action=="freeze":
@@ -494,7 +638,9 @@ def execute(action, codes):
         try:
             sheets_check(folder)
         except Exception as exc:
-            save(folder/"sheets.json", dict(errors=["表格核验失败 "+failure_reason(exc)], calls=0, quota=0))
+            from .sheets import classify_sheets_error
+            save(folder/"sheets.json", dict(errors=["表格核验失败 "+classify_sheets_error(exc)+": "+failure_reason(exc)],
+                                            error_class=classify_sheets_error(exc), calls=0, quota=0))
             write_failure(folder, day, "check", exc)
             raise
         return
@@ -515,9 +661,8 @@ def execute(action, codes):
         logs=(folder/"api.log").read_text().splitlines() if (folder/"api.log").exists() else []
         calls=len(logs)+check.get("calls",0)
         quota=logs.count("429")+check.get("quota",0)
-        files=[x for x in daily.web.downloads_dir().glob(day.strftime("%Y%m%d")+"_*") if x.is_dir()]
-        files=[x for x in files if x.name>=datetime.fromisoformat(frozen["at"]).strftime("%Y%m%d_%H%M%S")]
-        g.require(len(files)==1,"当日采集目录不唯一")
+        folder_used, candidates = production_download_folder(day, frozen["at"])
+        files=[folder_used]
         manifest=load(files[0]/"articles_manifest.json") if (files[0]/"articles_manifest.json").exists() else []
         mids={x["msgid"] for x in manifest if x.get("account")==ACCOUNT and x.get("day")==str(day) and (files[0]/x["file"]).is_file()}
         g.require(len(mids)==len(manifest),"下载清单身份冲突")
@@ -540,12 +685,13 @@ def execute(action, codes):
         report["成本对比"]["Sheets请求次数"]=calls
         report["成本对比"]["Sheets限频"]=quota
     except Exception as exc:
-        reason=str(exc)[:140] if isinstance(exc,ValueError) and "http" not in str(exc) else type(exc).__name__
+        reason=failure_reason(exc)
+        log_stage_error(folder, stage="observe", exc=exc, recovery_action="生产失败后不读取不存在的结果文件")
         if (folder/"plan.json").exists():
             f=load(folder/"plan.json")
             partial=load(folder/"observed.json") if (folder/"observed.json").exists() else {}
             report=evaluate(day,f,f["works"],partial,[reason],0,(now-datetime.fromisoformat(f["at"])).total_seconds(),None,0)
-            report.update(原七天实际下载=None,增量预计实际下载=None,相对原七天预计下载差额=None)
+            report.update(原七天实际下载=None,增量预计实际下载=None,相对原七天预计下载差额=None,异常详情=load(folder/"stage_error.json") if (folder/"stage_error.json").exists() else {})
         else:
             report=dict(验证日期=str(day),合格=False,不合格原因=[reason],不可核验样本=None,有效作品=None,
                         实际完成阶段="observe",处理建议="查看本地日报与任务日志，修复后按失败阶段恢复")
@@ -590,6 +736,39 @@ def reevaluate(folder, day):
     print("shadow-reevaluate",day,report["合格"],report["连续有效日"])
 
 
+def record_same_day_attempt(folder, day, codes, ledger):
+    """Keep the first failure evidence. A later production success is not automatic Shadow acceptance."""
+    folder.mkdir(parents=True, exist_ok=True)
+    attempts=folder/"attempts"
+    attempts.mkdir(exist_ok=True)
+    stamp=datetime.now(g.TZ).strftime("%H%M%S")
+    dest=attempts/stamp
+    dest.mkdir(exist_ok=True)
+    original=load(folder/"report.json") if (folder/"report.json").exists() else {}
+    frozen=load(folder/"plan.json") if (folder/"plan.json").exists() else {}
+    freeze_complete=bool(frozen.get("freeze_complete"))
+    production_ok=codes=="0,0,0"
+    payload={
+        "day": str(day),
+        "codes": codes,
+        "production_recovered": production_ok,
+        "original_shadow_passed": bool(original.get("合格")),
+        "original_reasons": original.get("不合格原因") or original.get("失败原因") or [],
+        "freeze_complete": freeze_complete,
+        "shadow_acceptable": bool(production_ok and freeze_complete and original.get("合格")),
+        "status": "生产恢复成功、Shadow不可验收" if production_ok and not freeze_complete else (
+            "同日重跑已记录" if production_ok else "同日重跑仍失败"),
+        "note": "保留首次失败记录，不覆盖 plan.json / report.json，不重复累计验收有效天数",
+        "ledger_last": ledger.get("last"),
+    }
+    if not freeze_complete:
+        payload["shadow_acceptable"]=False
+        payload["status"]="生产恢复成功、Shadow不可验收" if production_ok else payload["status"]
+    save(dest/"attempt.json", payload)
+    print("shadow-attempt", day, payload["status"])
+    return payload
+
+
 def resume_observe(folder, day, codes="unknown"):
     """Continue an interrupted observe from the frozen plan. Never rebuild today's plan."""
     from .shadow_audit import parse_log_codes
@@ -613,9 +792,8 @@ def resume_observe(folder, day, codes="unknown"):
         errors.append("生产采集、同步或校验异常 "+codes)
     check=load(folder/"sheets.json") if (folder/"sheets.json").exists() else {"errors":["缺少表格核验"],"calls":0,"quota":0}
     errors.extend(check.get("errors") or [])
-    files=[x for x in daily.web.downloads_dir().glob(day.strftime("%Y%m%d")+"_*") if x.is_dir()]
-    files=[x for x in files if x.name>=datetime.fromisoformat(frozen["at"]).strftime("%Y%m%d_%H%M%S")]
-    g.require(len(files)==1,"当日采集目录不唯一")
+    folder_used, _candidates = production_download_folder(day, frozen["at"])
+    files=[folder_used]
     metadata=load(files[0]/"publish_meta.json") if (files[0]/"publish_meta.json").exists() else []
     statuses={x["msgid"]:x.get("collection_status","未知") for x in metadata if x.get("msgid")}
     started=time.monotonic()
@@ -637,7 +815,7 @@ def resume_observe(folder, day, codes="unknown"):
 
 if __name__=="__main__":
     cli=argparse.ArgumentParser()
-    cli.add_argument("action",choices=["enable","status","freeze","check","observe","pause","resume","sync","reevaluate","resume-observe","audit"])
+    cli.add_argument("action",choices=["enable","status","freeze","check","observe","pause","resume","sync","reevaluate","resume-observe","audit","attempt-observe"])
     cli.add_argument("--codes",default="unknown")
     args=cli.parse_args()
     g.require(startup(ACCOUNT)==PRODUCTION,"仅允许读取正式库")

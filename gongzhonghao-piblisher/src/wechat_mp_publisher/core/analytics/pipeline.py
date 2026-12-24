@@ -644,6 +644,11 @@ def sync_sheets(
             except Exception as exc:
                 st = SheetWriteStats(sheet=sheet_name, failed=len(rows))
                 st.messages.append(f"{sheet_name} 同步失败: {type(exc).__name__}")
+                try:
+                    from .sheets import classify_sheets_error, save_pending_sync
+                    save_pending_sync(sheet_name, rows, classify_sheets_error(exc), str(exc)[:200])
+                except Exception:
+                    pass
             sheet_stats.append(st)
             if not dry_run and not mock:
                 for r in rows:

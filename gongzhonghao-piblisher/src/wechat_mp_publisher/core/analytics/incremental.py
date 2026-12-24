@@ -105,8 +105,12 @@ def validate(path, days):
 
 
 def clean_title(title):
-    # The publish list uses NBSP in place of a normal space.
-    return title.replace("\u00a0", " ").strip()
+    # The publish list uses NBSP in place of a normal space, and may append 原创.
+    text = str(title or "").replace("\u00a0", " ").replace("\n", " ")
+    text = text.strip()
+    if text.endswith("原创"):
+        text = text[: -2].strip()
+    return text
 
 
 def match(works, aliases, row):

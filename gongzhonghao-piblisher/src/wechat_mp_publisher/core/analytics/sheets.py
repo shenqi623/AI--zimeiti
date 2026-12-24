@@ -245,8 +245,34 @@ class GSpreadBackend:
         return max(0, len(vals) - 1)
 
 
+def classify_sheets_error(exc: Exception) -> str:
+    msg = f"{type(exc).__name__}: {exc}"
+    mapping = (
+        ("429", "配额限制"),
+        ("Quota", "配额限制"),
+        ("TransportError", "TransportError"),
+        ("ConnectTimeout", "网络连接超时"),
+        ("timed out", "网络连接超时"),
+        ("NameResolutionError", "DNS解析失败"),
+        ("getaddrinfo", "DNS解析失败"),
+        ("Connection reset", "连接重置"),
+        ("Connection aborted", "连接重置"),
+        ("401", "认证失效"),
+        ("403", "共享权限不足"),
+        ("PERMISSION", "共享权限不足"),
+        ("500", "500/502/503/504"),
+        ("502", "500/502/503/504"),
+        ("503", "500/502/503/504"),
+        ("504", "500/502/503/504"),
+    )
+    for needle, label in mapping:
+        if needle.lower() in msg.lower():
+            return label
+    return type(exc).__name__
+
+
 def _sheets_retry(fn, *, retries: int = 6, quota_only: bool = False):
-    """应对 Google Sheets 429 配额。"""
+    """应对 Google Sheets 429 配额及可恢复传输异常。"""
     delay = 5.0
     last = None
     for attempt in range(retries):
@@ -263,6 +289,17 @@ def _sheets_retry(fn, *, retries: int = 6, quota_only: bool = False):
                 or "SSL" in msg
                 or "Remote end closed" in msg
                 or "Max retries" in msg
+                or "TransportError" in msg
+                or "ConnectTimeout" in msg
+                or "timed out" in msg
+                or "Timeout" in msg
+                or "Connection reset" in msg
+                or "Connection aborted" in msg
+                or "NameResolutionError" in msg
+                or "Temporary failure" in msg
+                or "502" in msg
+                or "503" in msg
+                or "504" in msg
             )
             if not retryable or attempt + 1 == retries or (quota_only and "429" not in msg):
                 raise
@@ -778,3 +815,43 @@ def repair_analysis_formulas(
                 backend.update_rows(sheet, start, block)
             time.sleep(0.5)
     return report
+
+
+def pending_sync_path() -> "os.PathLike[str]":
+    from pathlib import Path
+    return Path(__file__).resolve().parents[4] / ".wechat-mp-data" / "pending_sync.json"
+
+
+def save_pending_sync(sheet: str, rows: list[dict], error_class: str, message: str) -> None:
+    import json
+    from pathlib import Path
+    path = Path(pending_sync_path())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    current = []
+    if path.exists():
+        try:
+            current = json.loads(path.read_text(encoding="utf8"))
+        except Exception:
+            current = []
+    current.append({
+        "sheet": sheet,
+        "rows": len(rows),
+        "error_class": error_class,
+        "message": message[:200],
+        "keys": [record_key(sheet, row) for row in rows[:50]],
+    })
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf8")
+    tmp.replace(path)
+
+
+def confirm_write_readback(backend: SheetBackend, sheet: str, keys: list[str]) -> dict:
+    """If a write response is lost, read back keys before retrying the write."""
+    data = backend.read_all(sheet)
+    headers = data[0] if data else HEADERS.get(sheet, [])
+    found = set()
+    for raw in data[1:]:
+        row = dict(zip(headers, raw))
+        found.add(record_key(sheet, row))
+    missing = [k for k in keys if k not in found]
+    return {"found": len(keys) - len(missing), "missing": missing, "ok": not missing}

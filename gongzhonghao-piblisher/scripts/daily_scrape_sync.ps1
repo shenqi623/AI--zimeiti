@@ -277,13 +277,23 @@ if (-not (Test-Path $LogFile)) {
 }
 
 $WechatMp = $null
-foreach ($candidate in @(
-        (Join-Path $env:LOCALAPPDATA "Programs\Python\Python314\Scripts\wechat-mp.exe"),
-        (Get-Command wechat-mp -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
-    )) {
-    if ($candidate -and (Test-Path $candidate)) {
-        $WechatMp = $candidate
-        break
+$CliPrefix = @()
+$PinnedSrc = $env:WECHAT_PINNED_SRC
+if ($PinnedSrc -and (Test-Path (Join-Path $PinnedSrc "wechat_mp_publisher"))) {
+    $env:PYTHONPATH = $PinnedSrc
+    $WechatMp = Join-Path $env:LOCALAPPDATA "Programs\Python\Python314\python.exe"
+    if (-not (Test-Path $WechatMp)) { $WechatMp = (Get-Command python -ErrorAction Stop).Source }
+    $CliPrefix = @("-m", "wechat_mp_publisher.cli")
+    Write-Log "PINNED_SRC=$PinnedSrc"
+} else {
+    foreach ($candidate in @(
+            (Join-Path $env:LOCALAPPDATA "Programs\Python\Python314\Scripts\wechat-mp.exe"),
+            (Get-Command wechat-mp -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
+        )) {
+        if ($candidate -and (Test-Path $candidate)) {
+            $WechatMp = $candidate
+            break
+        }
     }
 }
 if (-not $WechatMp) {
@@ -302,7 +312,10 @@ if ($Headless) {
 }
 
 # Shadow observes this same run. No change to legacy commands or their exit codes.
-$ShadowPython = Join-Path (Split-Path -Parent (Split-Path -Parent $WechatMp)) "python.exe"
+$ShadowPython = Join-Path $env:LOCALAPPDATA "Programs\Python\Python314\python.exe"
+if (-not (Test-Path $ShadowPython)) {
+    $ShadowPython = Join-Path (Split-Path -Parent (Split-Path -Parent $WechatMp)) "python.exe"
+}
 $ShadowRoot = Join-Path $ProjectRoot ".wechat-mp-data\shadow5"
 [void](Invoke-ShadowStage "freeze")
 $env:WECHAT_SHADOW_METER = "1"
@@ -311,7 +324,7 @@ function Invoke-ClassificationSync([string]$Stage) {
     Enable-LocalProxyForGoogle
     $env:WECHAT_PHASE6_ALLOW_PRODUCTION = "1"
     Write-Log "CMD $WechatMp classification-sync --apply"
-    $result = Invoke-NativeLogged -FilePath $WechatMp -ArgumentList @("classification-sync", "--apply") -LogFile $LogFile -Stage $Stage
+    $result = Invoke-NativeLogged -FilePath $WechatMp -ArgumentList ($CliPrefix + @("classification-sync", "--apply")) -LogFile $LogFile -Stage $Stage
     if ($result.ExitCode -ne 0) {
         Write-Log ("classification-sync failed: {0}" -f $result.Reason)
     } else {
@@ -328,7 +341,7 @@ $clsBefore = Invoke-ClassificationSync "classification-sync-before"
 Write-Log "classification-sync-before exit=$clsBefore"
 Write-Log "CMD $WechatMp $($scrapeArgs -join ' ')"
 
-$scrapeResult = Invoke-NativeLogged -FilePath $WechatMp -ArgumentList $scrapeArgs -LogFile $LogFile -Stage "scrape"
+$scrapeResult = Invoke-NativeLogged -FilePath $WechatMp -ArgumentList ($CliPrefix + $scrapeArgs) -LogFile $LogFile -Stage "scrape"
 $scrapeExit = [int]$scrapeResult.ExitCode
 Write-Log "scrape exit=$scrapeExit"
 
@@ -338,15 +351,16 @@ if ($scrapeExit -ne 0) {
 
 Enable-LocalProxyForGoogle
 Write-Log "CMD $WechatMp $($syncArgs -join ' ')"
-$syncResult = Invoke-NativeLogged -FilePath $WechatMp -ArgumentList $syncArgs -LogFile $LogFile -Stage "sync"
+$syncResult = Invoke-NativeLogged -FilePath $WechatMp -ArgumentList ($CliPrefix + $syncArgs) -LogFile $LogFile -Stage "sync"
 $syncExit = [int]$syncResult.ExitCode
 Write-Log "sync exit=$syncExit"
 
 $clsAfter = Invoke-ClassificationSync "classification-sync-after"
 Write-Log "classification-sync-after exit=$clsAfter"
 
+Enable-LocalProxyForGoogle
 Write-Log "CMD $WechatMp verify"
-$verifyResult = Invoke-NativeLogged -FilePath $WechatMp -ArgumentList @("verify") -LogFile $LogFile -Stage "verify"
+$verifyResult = Invoke-NativeLogged -FilePath $WechatMp -ArgumentList ($CliPrefix + @("verify")) -LogFile $LogFile -Stage "verify"
 $verifyExit = [int]$verifyResult.ExitCode
 Write-Log "verify exit=$verifyExit"
 

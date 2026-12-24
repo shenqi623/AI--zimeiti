@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from ..paths import default_data_dir, project_root
 from ..storage import ACCOUNT, exclusive
 from .phase6_schema import connect_isolated, guard_write
 from .phase7_schema import migrate
@@ -14,8 +16,16 @@ from .revenue import ROOT as PHASE6_ROOT
 from .revenue import collect_range, persist_collected, save_json, yesterday
 
 TZ = ZoneInfo("Asia/Shanghai")
-PHASE7 = Path(__file__).resolve().parents[4] / ".wechat-mp-data" / "phase7"
-CONFIG = Path(__file__).resolve().parents[4] / "wechat.revenue.toml"
+
+
+def phase7_dir() -> Path:
+    override = os.getenv("WECHAT_REVENUE_STATE_DIR", "").strip()
+    path = Path(override) if override else default_data_dir() / "phase7"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+CONFIG = project_root() / "wechat.revenue.toml"
 
 
 def load_schedule() -> dict:
@@ -103,7 +113,7 @@ def run_job(db_path: Path, *, apply: bool = False, kind: str | None = None) -> d
             result["api_calls"] = 2
             result["pending_days"] = collected.get("pending_days")
             result["rows"] = len(collected.get("rows") or [])
-            save_json(PHASE7 / f"revenue-job-{day}-{kind}.json", collected)
+            save_json(phase7_dir() / f"revenue-job-{day}-{kind}.json", collected)
             if apply and db is not None:
                 persist_collected(db, ACCOUNT, collected)
                 db.execute(
@@ -127,6 +137,6 @@ def run_job(db_path: Path, *, apply: bool = False, kind: str | None = None) -> d
             lock_cm.__exit__(None, None, None)
     result["elapsed_sec"] = round(time.monotonic() - started, 2)
     result["finished_at"] = datetime.now(TZ).isoformat(timespec="seconds")
-    PHASE7.mkdir(parents=True, exist_ok=True)
-    (PHASE7 / "revenue-job-last.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf8")
+    state = phase7_dir()
+    (state / "revenue-job-last.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf8")
     return result

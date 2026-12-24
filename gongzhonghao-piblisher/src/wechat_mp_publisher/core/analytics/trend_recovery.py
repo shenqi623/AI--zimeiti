@@ -34,6 +34,9 @@ def empty_state() -> dict:
         "last_successful_observation_date": "",
         "last_successful_sync_at": "",
         "last_successful_article_at": "",
+        "last_successful_inventory_at": "",
+        "last_successful_verify_at": "",
+        "last_successful_shadow_at": "",
         "trend_data_status": "尚未采集",
         "missing_date_ranges": [],
         "recovery_status": "空闲",
@@ -54,7 +57,9 @@ def load_state(path: Path = STATE_PATH) -> dict:
 
 def save_state(state: dict, path: Path = STATE_PATH) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf8")
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf8")
+    tmp.replace(path)
     return path
 
 
@@ -115,6 +120,12 @@ def find_tendency_files(folder: Path = DOWNLOADS) -> list[Path]:
     if not folder.exists():
         return []
     return sorted(folder.rglob("*tendency*.xls"), key=lambda p: p.stat().st_mtime)
+
+
+def find_account_trend_files(folder: Path = DOWNLOADS) -> list[Path]:
+    """Only account-level trend exports. Article detail tendency files are excluded."""
+    from .trend_inspect import is_account_trend_file
+    return [path for path in find_tendency_files(folder) if is_account_trend_file(path)]
 
 
 def catalog_active_ids(path: Path, works: dict, aliases: dict | None = None) -> dict:

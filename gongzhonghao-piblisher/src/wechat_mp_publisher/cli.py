@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Optional
 
 import typer
@@ -46,7 +47,7 @@ def _account_id() -> str:
 @app.callback()
 def check_store(ctx: typer.Context):
     from .core.storage import startup, exclusive
-    if ctx.invoked_subcommand in ("stats-scrape","sync","verify","stats-daily","stats-import","import"):
+    if ctx.invoked_subcommand in ("stats-scrape","stats-preflight","stats-base-inputs","stats-run-v2","sync","verify","stats-daily","stats-import","import"):
         ctx.with_resource(exclusive("wechat-release"))
     startup(_account_id())
 
@@ -91,6 +92,101 @@ def stats_daily(
         raise typer.Exit(1)
 
 
+@app.command("stats-preflight")
+def stats_preflight(
+    dest: Optional[str] = typer.Option(None, "--dest", help="隔离输出目录"),
+    days: int = typer.Option(1, "--days", help="趋势区间天数，默认昨日1天"),
+    headless: bool = typer.Option(False, "--headless"),
+) -> None:
+    """冻结前下载发表清单和趋势总表，不下载单篇明细，不写正式库。"""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from pathlib import Path
+    from wechat_mp_publisher.core.analytics.preflight import run_preflight
+
+    target = Path(dest) if dest else (
+        Path(__file__).resolve().parents[2] / ".wechat-mp-data" / "runs"
+        / datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d_%H%M%S")
+    )
+    report = run_preflight(target, headless=headless, days=days)
+    rprint(json.dumps(report, ensure_ascii=False, indent=2))
+    if not report.get("ok"):
+        raise typer.Exit(1)
+
+
+@app.command("stats-base-inputs")
+def stats_base_inputs(
+    dest: Optional[str] = typer.Option(None, "--dest", help="独立 run_id 目录"),
+    run_id: str = typer.Option("", "--run-id"),
+    reuse: bool = typer.Option(True, "--reuse/--no-reuse"),
+    headless: bool = typer.Option(False, "--headless"),
+) -> None:
+    """一次登录后保存发表清单、昨日1天趋势和30天账号日报回填总表。"""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from pathlib import Path
+    from wechat_mp_publisher.core.analytics.base_inputs import collect_base_inputs, runs_root
+    from wechat_mp_publisher.core.storage import ACCOUNT
+
+    stamp = run_id or datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d_%H%M%S")
+    target = Path(dest) if dest else (runs_root() / stamp)
+    report = collect_base_inputs(target, account=ACCOUNT, headless=headless, reuse=reuse)
+    rprint(json.dumps({k: report.get(k) for k in (
+        "ok", "run_id", "run_dir", "day", "reused", "login_checks", "validated", "windows"
+    )}, ensure_ascii=False, indent=2))
+    if not report.get("ok"):
+        raise typer.Exit(1)
+
+
+@app.command("stats-run-v2")
+def stats_run_v2(
+    run_id: str = typer.Option("", "--run-id"),
+    reuse: bool = typer.Option(True, "--reuse/--no-reuse"),
+    headless: bool = typer.Option(False, "--headless"),
+    freeze: bool = typer.Option(True, "--freeze/--no-freeze"),
+    article_days: int = typer.Option(7, "--article-days"),
+) -> None:
+    """候选每日流程：一次登录、共享基础输入、冻结计划、原7天单篇采集。不写生产任务计划。"""
+    from pathlib import Path
+    from wechat_mp_publisher.core.analytics.daily_flow import run_unified_collect
+    from wechat_mp_publisher.core.paths import default_data_dir
+
+    from wechat_mp_publisher.core.analytics.phase6_schema import is_production, production_write_allowed
+    from wechat_mp_publisher.core.storage import db_path
+
+    shadow = default_data_dir() / "shadow_v2" / __import__("datetime").datetime.now().date().isoformat()
+    report = run_unified_collect(
+        run_id=run_id or None,
+        headless=headless,
+        reuse=reuse,
+        article_days=article_days,
+        freeze_folder=shadow if freeze else None,
+    )
+    scrape = report.get("scrape") or {}
+    from wechat_mp_publisher.core.analytics.pipeline import import_paths
+    paths = [
+        *(scrape.get("account_files") or []),
+        *(scrape.get("article_files") or []),
+        *(scrape.get("fans_files") or []),
+    ]
+    if paths:
+        if is_production(db_path()) and not production_write_allowed():
+            report["import"] = {
+                "ok": False,
+                "message": "候选流程默认禁止写入生产库，请设置隔离 PUBLISHER_DB",
+                "errors": ["production_write_blocked"],
+            }
+            report["ok"] = False
+        else:
+            imp = import_paths(paths, account=_account_id(), collection=scrape.get("assessment"))
+            report["import"] = {"ok": imp.ok, "message": imp.message, "errors": imp.errors}
+            if not imp.ok:
+                report["ok"] = False
+    rprint(json.dumps(report, ensure_ascii=False, indent=2))
+    if not report.get("ok"):
+        raise typer.Exit(1)
+
+
 @app.command("stats-scrape")
 def stats_scrape(
     days: int = typer.Option(30, "--days", "-d", help="文章发表日回溯天数"),
@@ -108,6 +204,8 @@ def stats_scrape(
     ),
     no_import: bool = typer.Option(False, "--no-import", help="只下载不入库"),
     headless: bool = typer.Option(False, "--headless", help="无头模式（首次登录勿用）"),
+    base_inputs: Optional[str] = typer.Option(None, "--base-inputs", help="已核验基础输入目录；缺省保持原生产下载行为"),
+    fans_days: Optional[int] = typer.Option(None, "--fans-days", help="粉丝报表天数；缺省与 --days 相同"),
 ) -> None:
     """扫码会话下载内容分析/用户分析导出，适合个人主体。"""
     from wechat_mp_publisher.core.analytics.pipeline import import_paths
@@ -130,6 +228,9 @@ def stats_scrape(
         account_alias=account,
         headless=headless,
         max_articles=max_articles,
+        base_inputs=base_inputs,
+        fans_days=fans_days,
+        skip_account_download=bool(base_inputs),
     )
     color = "green" if result.ok else "red"
     rprint(f"[{color}]{result.message}[/{color}]")
@@ -1352,6 +1453,30 @@ def finance_probe(
     path = finance.save_probe({"api": api, "browser": page, "matrix": matrix})
     rprint(matrix)
     rprint(f"已写入 {path}")
+
+
+@app.command("stats-waiting-retry")
+def stats_waiting_retry(
+    check_only: bool = typer.Option(True, "--check-only/--apply", help="默认只列出上午等待队列，不访问后台"),
+    meta: Optional[str] = typer.Option(None, "--meta", help="上午 publish_meta.json"),
+    final: bool = typer.Option(False, "--final", help="晚间最终补采，仍未成功记为最终漏采"),
+    headless: bool = typer.Option(False, "--headless"),
+) -> None:
+    """只重试上午等待出数的作品。不重下账号/粉丝报表，不改冻结计划。"""
+    from wechat_mp_publisher.core.analytics.waiting_retry import check_only as waiting_check
+    from wechat_mp_publisher.core.analytics.waiting_retry import run_retry
+
+    path = Path(meta) if meta else None
+    if check_only:
+        report = waiting_check(path)
+        rprint(report)
+        if not report.get("ok"):
+            raise typer.Exit(1)
+        return
+    report = run_retry(path, final=final, headless=headless)
+    rprint(report)
+    if not report.get("ok"):
+        raise typer.Exit(1)
 
 
 @app.command("revenue-job")

@@ -63,9 +63,15 @@ def _goto_content_analysis(page) -> None:
 
 
 def _open_traffic_tab(page) -> None:
-    """进入流量分析（若当前已是流量页则跳过）。"""
-    if page.get_by_text("下载数据明细", exact=True).count() > 0:
-        return
+    """进入流量分析。内容列表页也有「下载数据明细」，不能据此判断已在趋势页。"""
+    body = ""
+    try:
+        body = page.inner_text("body") or ""
+    except Exception:
+        body = ""
+    if "数据趋势" in body or "流量分析" in body and "阅读人数" in body:
+        if page.get_by_text("下载数据明细", exact=True).count() > 0 and "仅统计发表后" not in body:
+            return
     for label in ("流量分析", "流量"):
         if _click_text(page, label, exact=True):
             time.sleep(1.2)
@@ -95,17 +101,76 @@ def _download_first_visible(page, dest: Path, prefix: str) -> Path:
     return click_and_download(page, target, dest_dir=dest, filename_prefix=prefix)
 
 
-def scrape_account_traffic(page, *, dest: Path, days: int) -> Path:
+def select_trend_range(page, start: str, end: str) -> None:
+    """Select an explicit trend date range. Default page export is unsafe for daily activity."""
+    control = page.locator(".weui-desktop-picker__input:visible, .weui-desktop-picker__value:visible").first
+    control.click(timeout=5000)
+    for day in (start, end):
+        target = datetime.fromisoformat(day)
+        panels = page.locator(".weui-desktop-picker__panel_day:visible")
+        for panel in panels.all():
+            header = panel.locator(".weui-desktop-picker__panel__hd").inner_text()
+            if re.findall(r"[0-9]+", header) != [str(target.year), str(target.month)]:
+                continue
+            cells = panel.locator("td")
+            numbers = [v.strip() for v in cells.all_inner_texts()]
+            index = numbers.index("1") + target.day - 1
+            if numbers[index] != str(target.day):
+                raise ValueError("日历布局无法核验")
+            cells.nth(index).locator("a").click(timeout=5000)
+            break
+        else:
+            raise RuntimeError("无法唯一定位日期 " + day)
+    button = page.get_by_text("确定", exact=True)
+    if button.count() == 1 and button.is_visible():
+        button.click()
+    _human_pause(2, 4)
+
+
+def scrape_account_traffic(page, *, dest: Path, days: int, select_range: bool = False) -> Path:
     _goto_content_analysis(page)
     _open_traffic_tab(page)
     time.sleep(1.0)
-    # 日期控件因版本差异大：尽力保持页面默认区间；days 主要用于命名与文章过滤
-    _ = days
+    requested_start = requested_end = ""
+    if select_range:
+        end = date.today() - timedelta(days=1)
+        start = end - timedelta(days=max(1, days) - 1)
+        requested_start, requested_end = str(start), str(end)
+        select_trend_range(page, requested_start, requested_end)
     if _download_buttons(page).count() == 0:
         # 有的入口在「数据趋势」卡片内，先点数据趋势附近
         _click_text(page, "数据趋势", exact=False)
         time.sleep(0.6)
-    return _download_first_visible(page, dest, f"account_traffic_{days}d")
+    path = _download_first_visible(page, dest, f"account_traffic_{days}d")
+    try:
+        from wechat_mp_publisher.core.analytics.trend_inspect import inspect_tendency
+        info = inspect_tendency(path)
+        actual = info.get("day_count") or days
+        if actual != days:
+            renamed = path.with_name(path.name.replace(f"account_traffic_{days}d", f"account_traffic_{actual}d", 1))
+            if renamed != path:
+                path.replace(renamed)
+                path = renamed
+        sidecar = dest / "account_traffic_range.json"
+        sidecar.write_text(
+            __import__("json").dumps(
+                {"file": path.name, "claimed_days": days, "actual_days": actual,
+                 "start": info.get("start"), "end": info.get("end"),
+                 "period_label": info.get("period_label"),
+                 "filename_matches_range": actual == days,
+                 "requested_start": requested_start, "requested_end": requested_end,
+                 "select_range": select_range},
+                ensure_ascii=False, indent=2,
+            ),
+            encoding="utf8",
+        )
+        if select_range:
+            from wechat_mp_publisher.core.analytics.trend_inspect import validate_range
+            validate_range(path, requested_start, requested_end)
+    except Exception:
+        if select_range:
+            raise
+    return path
 
 
 def _parse_row_date(text: str) -> Optional[date]:
@@ -760,6 +825,7 @@ def scrape_article_details(
     dest: Path,
     days: int,
     max_articles: int = 200,
+    only_msgids: set[str] | None = None,
 ) -> list[Path]:
     """
     发表记录翻页 → 仅已发表 → 真实鼠标点「发表数据」→ 下载数据明细。
@@ -842,6 +908,9 @@ def scrape_article_details(
             mid = meta_acc[-1]["msgid"]
             if not mid or card.get("multiple"):
                 meta_acc[-1]["collection_status"] = "作品身份待核验"
+                continue
+            if only_msgids is not None and mid not in only_msgids:
+                meta_acc[-1]["collection_status"] = "非本轮补采对象"
                 continue
             if mid in already_today:
                 meta_acc[-1]["collection_status"] = "今日已下载，未重复采集"
@@ -1014,31 +1083,57 @@ def run_stats_scrape(
     account_alias: str = "default",
     headless: bool = False,
     max_articles: int = 200,
+    base_inputs: dict | str | Path | None = None,
+    page=None,
+    fans_days: int | None = None,
+    skip_account_download: bool = False,
+    only_msgids: set[str] | None = None,
 ) -> ScrapeResult:
     dest = downloads_dir() / datetime.now().strftime("%Y%m%d_%H%M%S")
-    dest.mkdir(parents=True, exist_ok=True)
     account_files: list[str] = []
     article_files: list[str] = []
     fans_files: list[str] = []
     errors: list[str] = []
+    article_days = days
+    fans_lookback = days if fans_days is None else fans_days
 
-    assessment = {"mode": mode, "articles": []}
-    with MpBrowserSession(
-        account_alias=account_alias, headless=headless
-    ) as session:
-        assert session.page is not None
-        page = session.page
-        status = check_login(page)
-        if not status.logged_in:
+    assessment = {"mode": mode, "articles": [], "article_days": article_days, "fans_days": fans_lookback}
+
+    def _run(active_page) -> ScrapeResult | None:
+        nonlocal dest
+        status = check_login(active_page) if page is None else None
+        if page is None and status is not None and not status.logged_in:
             return ScrapeResult(
                 False,
                 status.message,
                 errors=[status.message],
             )
+        dest.mkdir(parents=True, exist_ok=True)
 
-        if mode in {"all", "account"}:
+        manifest = None
+        if base_inputs is not None or skip_account_download:
+            from wechat_mp_publisher.core.analytics.base_inputs import (
+                load_manifest,
+                materialize_for_scrape,
+                require_valid,
+            )
+            from wechat_mp_publisher.core.storage import ACCOUNT
+
+            if isinstance(base_inputs, dict):
+                manifest = base_inputs
+            elif base_inputs:
+                manifest = load_manifest(Path(base_inputs))
+            if not manifest:
+                raise RuntimeError("基础输入无效，禁止静默使用旧文件")
+            require_valid(manifest, account=ACCOUNT)
+            if mode in {"all", "account"}:
+                account_files.extend(materialize_for_scrape(manifest, dest))
+            assessment["base_inputs"] = manifest.get("run_dir")
+            assessment["account_trend_purpose"] = "账号日报及渠道历史回填"
+            assessment["discovery_trend"] = manifest.get("trend_file")
+        elif mode in {"all", "account"}:
             try:
-                path = scrape_account_traffic(page, dest=dest, days=days)
+                path = scrape_account_traffic(active_page, dest=dest, days=days)
                 account_files.append(str(path))
             except Exception as exc:
                 errors.append(f"账号流量下载失败: {exc}")
@@ -1046,7 +1141,8 @@ def run_stats_scrape(
         if mode in {"all", "articles"}:
             try:
                 paths = scrape_article_details(
-                    page, dest=dest, days=days, max_articles=max_articles
+                    active_page, dest=dest, days=article_days, max_articles=max_articles,
+                    only_msgids=only_msgids,
                 )
                 article_files.extend(str(p) for p in paths)
                 meta = dest / "publish_meta.json"
@@ -1061,19 +1157,42 @@ def run_stats_scrape(
 
         if mode in {"all", "fans"}:
             try:
-                path = scrape_user_analysis(page, dest=dest, days=days)
+                path = scrape_user_analysis(active_page, dest=dest, days=fans_lookback)
                 fans_files.append(str(path))
             except Exception as exc:
                 errors.append(f"用户分析下载失败: {exc}")
+        return None
+
+    if page is not None:
+        early = _run(page)
+        if early is not None:
+            return early
+    else:
+        with MpBrowserSession(
+            account_alias=account_alias, headless=headless
+        ) as session:
+            assert session.page is not None
+            early = _run(session.page)
+            if early is not None:
+                return early
 
     assessment["errors"] = [e.split(":")[0] for e in errors]
+    reused_today = sum(
+        1 for r in assessment.get("articles") or []
+        if r.get("collection_status") == "今日已下载，未重复采集"
+    )
+    assessment["reused_today"] = reused_today
     ok = not errors and not any(r.get("collection_status") in ("下载失败", "未找到数据入口")
                                 for r in assessment["articles"])
-    msg = (
-        f"下载完成：账号 {len(account_files)}，文章 {len(article_files)}，粉丝 {len(fans_files)}"
-        if account_files or article_files or fans_files
-        else "下载失败：未获得任何文件"
-    )
+    if account_files or article_files or fans_files:
+        msg = f"下载完成：账号 {len(account_files)}，文章 {len(article_files)}，粉丝 {len(fans_files)}"
+        if reused_today:
+            msg += f"，复用当日已下载 {reused_today}"
+    elif reused_today and not errors:
+        ok = True
+        msg = f"下载完成：复用当日已下载 {reused_today} 篇，本轮新下载 0"
+    else:
+        msg = "下载失败：未获得任何文件"
     if errors and ok:
         msg += f"；警告 {len(errors)} 条"
     return ScrapeResult(
