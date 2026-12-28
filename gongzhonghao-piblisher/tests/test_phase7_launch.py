@@ -36,6 +36,12 @@ def test_isolated_state_dir_override(tmp_path, monkeypatch):
     assert phase7_dir() == tmp_path
 
 
+def test_success_status_includes_reused_file():
+    queue = [{"msgid": "1_1"}]
+    result = classify_retry(queue, [{"msgid": "1_1", "collection_status": "复用已核验文件"}], final=False)
+    assert result["成功补采"] == ["1_1"]
+
+
 def test_skip_decision_uses_database_not_status_file(tmp_path):
     import sqlite3
     from wechat_mp_publisher.core.analytics.phase7_schema import migrate

@@ -123,6 +123,26 @@ def sync(sid,reports):
     return dict(gid=ws.id,reports=len(reports),changed=len(pending),calls=b.api_calls)
 
 
+def target_spreadsheet_id():
+    """Production Shadow writes the production workbook. Isolated runs may only write the test workbook."""
+    import os
+    from ..paths import default_data_dir, shadow_home
+
+    env_sid = os.getenv("SPREADSHEET_ID", "").strip()
+    isolated_home = shadow_home().resolve()
+    production_home = (default_data_dir() / "shadow5").resolve()
+    isolated = bool(
+        os.getenv("WECHAT_RUNTIME_DIR", "").strip()
+        or os.getenv("WECHAT_SHADOW_HOME", "").strip()
+        or isolated_home != production_home
+    )
+    if isolated:
+        g.require(env_sid and env_sid != g.SID, "隔离 Shadow 禁止写入生产验收表")
+        g.require(env_sid == TEST, "隔离 Shadow 只能写入测试表")
+        return env_sid
+    return g.SID
+
+
 def upload():
     from .shadow_run import BASE,save,load,datetime
     path=BASE/"sheet-sync.json"
@@ -132,8 +152,8 @@ def upload():
             data=load(file)
             g.require(data["验证日期"]==file.parent.name,"日报日期与目录不一致")
             reports.append(data)
-        result=sync(g.SID,reports)
-        save(path,dict(ok=True,time=datetime.now(g.TZ).isoformat(),**result))
+        result=sync(target_spreadsheet_id(),reports)
+        save(path,dict(ok=True,time=datetime.now(g.TZ).isoformat(),spreadsheet_id=target_spreadsheet_id(),**result))
         print(result)
     except Exception as exc:
         save(path,dict(ok=False,time=datetime.now(g.TZ).isoformat(),error=type(exc).__name__))

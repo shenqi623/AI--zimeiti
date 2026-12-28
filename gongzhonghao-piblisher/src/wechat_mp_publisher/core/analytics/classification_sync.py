@@ -271,10 +271,10 @@ def sheet20_record(work: dict, saved: dict, online: dict, *, isolated: bool = Fa
     if isolated:
         return {
             "work_id": work.get("work_id") or online.get("work_id"),
-            "platform_work_id": online.get("platform_work_id") or work.get("msgid") or "",
+            "platform_work_id": work.get("msgid") or online.get("platform_work_id") or "",
             "title": online.get("title") or work.get("title") or "",
             "publish_date": online.get("publish_date") or work.get("publish_date") or "",
-            "publish_time": online.get("publish_time") or work.get("publish_time") or "",
+            "publish_time": work.get("publish_time") or online.get("publish_time") or "",
             **fills,
             "classification_source": online.get("classification_source") or saved.get("classification_source") or "",
             "classification_status": "不参与调权",
@@ -304,10 +304,18 @@ def sheet20_record(work: dict, saved: dict, online: dict, *, isolated: bool = Fa
             pending = (pending + "；" if pending else "") + IDENTITY_PENDING
     return {
         "work_id": work.get("work_id") or online.get("work_id"),
-        "platform_work_id": online.get("platform_work_id") or work.get("msgid") or "",
+        "platform_work_id": (
+            (online.get("platform_work_id") or work.get("msgid") or "")
+            if identity_conflict else
+            (work.get("msgid") or online.get("platform_work_id") or "")
+        ),
         "title": online.get("title") or work.get("title") or "",
         "publish_date": online.get("publish_date") or work.get("publish_date") or "",
-        "publish_time": online.get("publish_time") or work.get("publish_time") or "",
+        "publish_time": (
+            (online.get("publish_time") or work.get("publish_time") or "")
+            if identity_conflict else
+            (work.get("publish_time") or online.get("publish_time") or "")
+        ),
         **fills,
         "classification_source": saved.get("classification_source") or online.get("classification_source") or "",
         "classification_status": status if not gaps else "待确认",

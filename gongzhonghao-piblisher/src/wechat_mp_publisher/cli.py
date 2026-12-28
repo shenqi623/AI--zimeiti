@@ -154,7 +154,8 @@ def stats_run_v2(
     from wechat_mp_publisher.core.analytics.phase6_schema import is_production, production_write_allowed
     from wechat_mp_publisher.core.storage import db_path
 
-    shadow = default_data_dir() / "shadow_v2" / __import__("datetime").datetime.now().date().isoformat()
+    from wechat_mp_publisher.core.paths import runtime_dir
+    shadow = runtime_dir() / "shadow_v2" / __import__("datetime").datetime.now().date().isoformat()
     report = run_unified_collect(
         run_id=run_id or None,
         headless=headless,
@@ -1461,19 +1462,35 @@ def stats_waiting_retry(
     meta: Optional[str] = typer.Option(None, "--meta", help="上午 publish_meta.json"),
     final: bool = typer.Option(False, "--final", help="晚间最终补采，仍未成功记为最终漏采"),
     headless: bool = typer.Option(False, "--headless"),
+    reuse_dir: Optional[str] = typer.Option(None, "--reuse-dir", help="复用已核验的当日单篇文件目录"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="只核验复用文件并给出隔离写入差异，不写生产库"),
+    sync: bool = typer.Option(True, "--sync/--no-sync", help="Apply 成功后同步当前库对应的 Sheets"),
 ) -> None:
     """只重试上午等待出数的作品。不重下账号/粉丝报表，不改冻结计划。"""
     from wechat_mp_publisher.core.analytics.waiting_retry import check_only as waiting_check
-    from wechat_mp_publisher.core.analytics.waiting_retry import run_retry
+    from wechat_mp_publisher.core.analytics.waiting_retry import plan_reuse, run_retry
 
     path = Path(meta) if meta else None
+    if dry_run:
+        report = plan_reuse(Path(reuse_dir) if reuse_dir else None, meta_path=path)
+        rprint(report)
+        if not report.get("ok"):
+            raise typer.Exit(1)
+        return
     if check_only:
         report = waiting_check(path)
         rprint(report)
         if not report.get("ok"):
             raise typer.Exit(1)
         return
-    report = run_retry(path, final=final, headless=headless)
+    report = run_retry(
+        path,
+        final=final,
+        headless=headless,
+        reuse_dir=Path(reuse_dir) if reuse_dir else None,
+        sync=sync,
+        account=_account_id(),
+    )
     rprint(report)
     if not report.get("ok"):
         raise typer.Exit(1)
@@ -1559,6 +1576,79 @@ def phase8_replay(day: str = typer.Option("2026-12-22", "--day")) -> None:
     from wechat_mp_publisher.core.analytics.shadow_replay import write_phase8_replay
 
     rprint(write_phase8_replay(day))
+
+
+@app.command("phase8-offline")
+def phase8_offline(day: str = typer.Option("2026-12-25", "--day")) -> None:
+    """第八阶段离线回放。只写开发目录，不改生产计划和验收账本。"""
+    from wechat_mp_publisher.core.analytics.phase8_offline import capability_30d, replay_day
+
+    from wechat_mp_publisher.core.analytics.phase8_offline import isolated_referral_case, isolated_url_audit, write_capability
+
+    from wechat_mp_publisher.core.analytics.url_migrate import rehearse_isolated
+
+    rprint({
+        "replay": replay_day(day),
+        "capability_30d": write_capability(day),
+        "url_migration": rehearse_isolated(day),
+        "referral_case": isolated_referral_case(day),
+    })
+
+
+@app.command("phase8-url-migrate-preview")
+def phase8_url_migrate_preview(day: str = typer.Option("2026-12-25", "--day")) -> None:
+    """URL 独立迁移只读预演。不写生产库，不写生产表。"""
+    from wechat_mp_publisher.core.analytics.url_migrate import dry_run
+
+    rprint(dry_run(day))
+
+
+@app.command("phase8-url-migrate")
+def phase8_url_migrate(
+    action: str = typer.Argument(..., help="dry-run / apply / resume / verify / rollback / precheck"),
+    day: str = typer.Option("2026-12-25", "--day"),
+    batch_id: str = typer.Option("urlfill_20261225_batch1", "--batch-id"),
+    fail_after: int = typer.Option(0, "--fail-after", help="仅隔离演练使用"),
+    production: bool = typer.Option(False, "--production", help="显式进入生产迁移入口，默认关闭"),
+    authorize: str = typer.Option("", "--authorize", help="生产授权批次号，必须与 --batch-id 一致"),
+) -> None:
+    """URL 独立迁移。默认只允许隔离副本。生产写入必须同时提供 --production 和 --authorize。"""
+    from wechat_mp_publisher.core.analytics import url_migrate as mig
+
+    if action == "dry-run":
+        rprint(mig.dry_run(day, batch_id))
+        return
+    if action == "precheck":
+        rprint(mig.production_precheck(day, batch_id))
+        return
+    if production:
+        mig.require_production_authorize(batch_id, authorize)
+        if action == "apply":
+            rprint(mig.apply_production(day, batch_id, authorize=authorize))
+            return
+        if action == "resume":
+            rprint(mig.apply_production(day, batch_id, authorize=authorize, resume=True))
+            return
+        if action == "verify":
+            rprint(mig.verify_production(day, batch_id))
+            return
+        if action == "rollback":
+            rprint(mig.rollback_production(day, batch_id, authorize=authorize))
+            return
+        raise typer.BadParameter("生产入口仅支持 apply、resume、verify、rollback")
+    if action == "apply":
+        rprint(mig.apply_batch(day, batch_id, fail_after=fail_after))
+        return
+    if action == "resume":
+        rprint(mig.resume_batch(day, batch_id))
+        return
+    if action == "verify":
+        rprint(mig.verify_batch(day, batch_id))
+        return
+    if action == "rollback":
+        rprint(mig.rollback_batch(day, batch_id))
+        return
+    raise typer.BadParameter("action 必须是 dry-run、precheck、apply、resume、verify 或 rollback")
 
 
 @app.command("config-init")

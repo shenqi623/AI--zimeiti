@@ -819,7 +819,8 @@ def repair_analysis_formulas(
 
 def pending_sync_path() -> "os.PathLike[str]":
     from pathlib import Path
-    return Path(__file__).resolve().parents[4] / ".wechat-mp-data" / "pending_sync.json"
+    from wechat_mp_publisher.core.paths import runtime_dir
+    return runtime_dir() / "pending_sync.json"
 
 
 def save_pending_sync(sheet: str, rows: list[dict], error_class: str, message: str) -> None:

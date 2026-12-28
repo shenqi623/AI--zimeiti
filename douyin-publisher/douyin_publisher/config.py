@@ -57,8 +57,8 @@ class AppConfig:
     # 强制浏览器不走系统代理
     no_proxy: bool = True
 
-    # 发布后自动评论
-    auto_comment_enabled: bool = True
+    # 发布后自动评论（默认关闭）
+    auto_comment_enabled: bool = False
     auto_comment_text: str = (
         "我每日给大家分享热点信息，大家帮忙点点关注吧。"
         "喜欢这篇文章的朋友请点赞和转发，这对于作者是很大的鼓励和帮助！"
@@ -66,7 +66,7 @@ class AppConfig:
     # 相对作品定时发布时间的延迟（分钟）；作品上线后才能评论
     auto_comment_delay_minutes: int = 10
     # Windows 下注册 schtasks 一次性任务
-    auto_comment_register_os_task: bool = True
+    auto_comment_register_os_task: bool = False
 
     def ensure_dirs(self) -> None:
         for path in (
@@ -105,13 +105,13 @@ def _parse_auto_comment(raw: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(ac, dict):
         ac = {}
     return {
-        "auto_comment_enabled": bool(ac.get("enabled", raw.get("auto_comment_enabled", True))),
+        "auto_comment_enabled": bool(ac.get("enabled", raw.get("auto_comment_enabled", False))),
         "auto_comment_text": str(ac.get("text", raw.get("auto_comment_text", _DEFAULT_COMMENT))),
         "auto_comment_delay_minutes": int(
             ac.get("delay_minutes_after_publish", raw.get("auto_comment_delay_minutes", 10))
         ),
         "auto_comment_register_os_task": bool(
-            ac.get("register_os_task", raw.get("auto_comment_register_os_task", True))
+            ac.get("register_os_task", raw.get("auto_comment_register_os_task", False))
         ),
     }
 

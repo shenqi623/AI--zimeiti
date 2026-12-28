@@ -20,6 +20,34 @@ def default_data_dir() -> Path:
     return d
 
 
+def runtime_dir() -> Path:
+    """Mutable job state. Isolated runs set WECHAT_RUNTIME_DIR; production keeps the project data dir."""
+    import os
+
+    override = os.getenv("WECHAT_RUNTIME_DIR", "").strip()
+    d = Path(override) if override else default_data_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def shadow_home() -> Path:
+    import os
+
+    override = os.getenv("WECHAT_SHADOW_HOME", "").strip()
+    d = Path(override) if override else runtime_dir() / "shadow5"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def waiting_home() -> Path:
+    import os
+
+    override = os.getenv("WECHAT_WAITING_DIR", "").strip()
+    d = Path(override) if override else runtime_dir() / "waiting"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
 def token_cache_path() -> Path:
     return default_data_dir() / "access_token.json"
 
@@ -33,7 +61,14 @@ def browser_profile_dir(account_alias: str = "default") -> Path:
 
 
 def downloads_dir() -> Path:
-    override = __import__("os").getenv("WECHAT_DOWNLOADS_DIR", "").strip()
-    d = Path(override) if override else default_data_dir() / "downloads"
+    import os
+
+    override = os.getenv("WECHAT_DOWNLOADS_DIR", "").strip()
+    if override:
+        d = Path(override)
+    elif os.getenv("WECHAT_RUNTIME_DIR", "").strip():
+        d = runtime_dir() / "downloads"
+    else:
+        d = default_data_dir() / "downloads"
     d.mkdir(parents=True, exist_ok=True)
     return d

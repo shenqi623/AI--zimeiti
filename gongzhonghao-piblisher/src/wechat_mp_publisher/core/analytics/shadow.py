@@ -69,9 +69,13 @@ def reuse(root,account,day,meta):
                 raise ValueError("复用清单身份或文件异常")
             hits.append(path)
     if len(hits)>1:
-        raise ValueError("同一平台ID重复导出")
+        import hashlib
+        digests={hashlib.sha256(path.read_bytes()).hexdigest() for path in hits}
+        if len(digests)!=1:
+            raise ValueError("同一平台ID重复导出")
+        hits=sorted(set(hits), key=lambda path: path.parent.name)
     if hits:
-        return hits[0]
+        return hits[-1]
     if meta["publish_date"]>=str(day-timedelta(days=7)):
         raise LookupError("原任务未导出，等待核验")
     return None

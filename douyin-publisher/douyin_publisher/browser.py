@@ -212,8 +212,21 @@ async def launch_browser(
 
 
 async def goto(page: Page, url: str, timeout: int = 90000) -> None:
-    await page.goto(url, wait_until="domcontentloaded", timeout=timeout)
-    await page.wait_for_timeout(1500)
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        try:
+            await page.goto(url, wait_until="domcontentloaded", timeout=timeout)
+            await page.wait_for_timeout(1500)
+            return
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+            text = str(exc)
+            if "ERR_NAME_NOT_RESOLVED" not in text and "net::ERR_" not in text:
+                raise
+            if attempt < 2:
+                await page.wait_for_timeout(1500)
+    assert last_exc is not None
+    raise last_exc
 
 
 async def is_login_page(page: Page) -> bool:

@@ -11,10 +11,11 @@ import time
 
 from publisher_store import atomic_write
 from . import daily, governance as g, incremental as inc, shadow, sheets
-from ..storage import ACCOUNT, PRODUCTION, startup, exclusive
+from ..paths import default_data_dir, shadow_home
+from ..storage import ACCOUNT, PRODUCTION, db_path, startup, exclusive
 
-ROOT = Path(__file__).resolve().parents[4]/".wechat-mp-data"
-BASE = ROOT/"shadow5"
+ROOT = default_data_dir()
+BASE = shadow_home()
 CFG = inc.Settings(collection_mode="shadow", sync_diff=False)
 METRICS = ["read_uv","like_uv","save_uv","share_uv","follow_uv"]
 LABELS = ["阅读","点赞","收藏","分享","关注"]
@@ -67,7 +68,7 @@ def freeze_legacy(now, folder, ledger):
     """Keep the last committed 09:00 freeze until v2 is explicitly enabled."""
     if (folder/"plan.json").exists():
         return
-    with closing(inc.readonly(PRODUCTION)) as db:
+    with closing(inc.readonly(db_path())) as db:
         works=eligible(g.get_works(db),inc.baseline(db,ACCOUNT,"production"))
     failed=previous_observe_failed(now.date())
     forced=stale_history_ids(works, ledger.get("scheduled") or {}, now.date(), failed)
@@ -82,7 +83,7 @@ def freeze_legacy(now, folder, ledger):
     if failed or missing:
         aliases={}
         try:
-            with closing(inc.readonly(PRODUCTION)) as src:
+            with closing(inc.readonly(db_path())) as src:
                 for wid, kind, value in src.execute("SELECT work_id, alias_kind, alias_value FROM mp_work_aliases"):
                     if kind in ("msgid","appmsgid","platform"):
                         aliases[wid]=value
@@ -113,7 +114,7 @@ def freeze(now, folder, ledger):
     # Production 09:00 still calls this freeze first. Keep HEAD behavior unless v2 is explicit.
     if os.getenv("WECHAT_SHADOW_V2") != "1" and not os.getenv("WECHAT_BASE_INPUTS"):
         return freeze_legacy(now, folder, ledger)
-    with closing(inc.readonly(PRODUCTION)) as db:
+    with closing(inc.readonly(db_path())) as db:
         works=eligible(g.get_works(db),inc.baseline(db,ACCOUNT,"production"))
     failed=previous_observe_failed(now.date())
     forced=stale_history_ids(works, ledger.get("scheduled") or {}, now.date(), failed)
@@ -129,7 +130,7 @@ def freeze(now, folder, ledger):
     missing=missing_ranges(trend_state.get("last_successful_trend_end") or "", latest_available)
     aliases={}
     try:
-        with closing(inc.readonly(PRODUCTION)) as src:
+        with closing(inc.readonly(db_path())) as src:
             for wid, kind, value in src.execute("SELECT work_id, alias_kind, alias_value FROM mp_work_aliases"):
                 if kind in ("msgid","appmsgid","platform"):
                     aliases[value]=wid
@@ -276,7 +277,7 @@ def observe(folder, day, frozen, ledger, statuses, existing=None):
         source=daily.Browser(session.page,folder,CFG)
         rows=source.inventory()
         save(folder/"inventory.json",rows)
-        with closing(sqlite3.connect(":memory:")) as db,closing(inc.readonly(PRODUCTION)) as src:
+        with closing(sqlite3.connect(":memory:")) as db,closing(inc.readonly(db_path())) as src:
             db.row_factory=sqlite3.Row
             src.backup(db)
             g.require(db.execute("pragma integrity_check").fetchone()[0]=="ok" and not db.execute("pragma foreign_key_check").fetchall(),"生产库完整性异常")
@@ -608,7 +609,7 @@ def execute(action, codes):
         return
     if action=="enable":
         g.require(not ledger_path.exists(),"已初始化，不允许重置")
-        with closing(inc.readonly(PRODUCTION)) as db:
+        with closing(inc.readonly(db_path())) as db:
             check=load(ROOT/"phase5"/"acceptance.json")
             g.require(g.digest(g.tables(db))==check["db_after"] and not any(check["errors"]),"验收指纹异常")
             states=inc.baseline(db,ACCOUNT,"production")
@@ -715,7 +716,7 @@ def reevaluate(folder, day):
     works=dict(frozen["works"])
     missing=[wid for wid in rows if wid not in works]
     if missing:
-        with closing(inc.readonly(PRODUCTION)) as db:
+        with closing(inc.readonly(db_path())) as db:
             known=g.get_works(db)
         for wid in missing:
             g.require(wid in known,"观察作品不在正式库 "+wid)
@@ -818,7 +819,8 @@ if __name__=="__main__":
     cli.add_argument("action",choices=["enable","status","freeze","check","observe","pause","resume","sync","reevaluate","resume-observe","audit","attempt-observe"])
     cli.add_argument("--codes",default="unknown")
     args=cli.parse_args()
-    g.require(startup(ACCOUNT)==PRODUCTION,"仅允许读取正式库")
+    current = startup(ACCOUNT)
+    g.require(current == PRODUCTION or bool(os.getenv("WECHAT_RUNTIME_DIR")), "仅允许读取正式库或隔离库")
     if args.action=="pause":
         execute(args.action,args.codes)
     else:

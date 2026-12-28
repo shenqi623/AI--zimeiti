@@ -34,6 +34,15 @@ def test_reuse_export(tmp_path):
     with pytest.raises(ValueError):
         shadow.reuse(tmp_path,"account",day,dict(row,publish_time=""))
     assert shadow.reuse(tmp_path,"account",day,dict(row,msgid="old",publish_date="2026-11-29")) is None
+    again=tmp_path/"20261220_151414"
+    again.mkdir()
+    copied=again/"one.xls"
+    copied.write_bytes(saved.read_bytes())
+    (again/"articles_manifest.json").write_text(json.dumps([dict(meta,file="one.xls")]))
+    assert shadow.reuse(tmp_path,"account",day,row)==copied
+    copied.write_bytes(b"different")
+    with pytest.raises(ValueError):
+        shadow.reuse(tmp_path,"account",day,row)
 
 
 def test_blank_rows_and_zero():

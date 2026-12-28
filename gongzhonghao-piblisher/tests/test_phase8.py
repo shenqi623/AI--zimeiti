@@ -168,9 +168,10 @@ def test_p1_queue_and_p2_starvation():
     assert "old" in starved
 
 
-def test_production_sheet_write_is_rejected():
+def test_production_sheet_write_is_rejected(monkeypatch):
     from wechat_mp_publisher.core.analytics.governance import SID
     from wechat_mp_publisher.core.analytics.phase6_sheets import resolve_sid
+    monkeypatch.delenv("WECHAT_PHASE6_ALLOW_PRODUCTION", raising=False)
     with pytest.raises(ValueError):
         resolve_sid(False, SID)
 

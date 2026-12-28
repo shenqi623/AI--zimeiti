@@ -76,7 +76,8 @@ def freeze_from_base(run_dir: Path, shadow_folder: Path, *, db_file: Path, ledge
 
     failed = previous_observe_failed(now.date())
     forced = stale_history_ids(works, ledger.get("scheduled") or {}, now.date(), failed)
-    trend_state = load_state(state_path(Path(__file__).resolve().parents[4] / ".wechat-mp-data" / "shadow5"))
+    from wechat_mp_publisher.core.paths import shadow_home
+    trend_state = load_state(state_path(shadow_home()))
     last_active = set(trend_state.get("last_active_ids") or ledger.get("active") or [])
     from datetime import timedelta
     latest_available = str(now.date() - timedelta(days=1))
@@ -108,9 +109,20 @@ def freeze_from_base(run_dir: Path, shadow_folder: Path, *, db_file: Path, ledge
     recovery = {"status": "空闲"}
     recovered = set()
     if failed or missing:
-        files = [discovery, Path(manifest["files"]["account_daily_trend"]["path"])]
-        recovery = recover_gap(works, aliases, files, missing or [[latest_available, latest_available]],
-                               trend_state.get("last_successful_trend_end") or "")
+        from .trend_catalog import build_index, default_search_roots, recover_dates
+        wanted = []
+        for start, end in missing or [[latest_available, latest_available]]:
+            cursor = datetime.fromisoformat(start).date()
+            last = datetime.fromisoformat(end).date()
+            while cursor <= last:
+                wanted.append(str(cursor))
+                cursor += timedelta(days=1)
+        index = build_index(default_search_roots(), account=ACCOUNT, freeze_at=now, works=works, aliases=aliases)
+        recovery = recover_dates(index, wanted)
+        if recovery.get("status") == "DEGRADED":
+            files = [discovery, Path(manifest["files"]["account_daily_trend"]["path"])]
+            recovery = recover_gap(works, aliases, files, missing or [[latest_available, latest_available]],
+                                   trend_state.get("last_successful_trend_end") or "")
         recovered = set(recovery.get("recovered_ids") or [])
         daily_active |= set(recovery.get("daily_active_ids") or [])
     risk = set()
@@ -235,7 +247,8 @@ def run_unified_collect(
         frozen = None
         if freeze_folder is not None:
             if ledger is None:
-                ledger_path = Path(__file__).resolve().parents[4] / ".wechat-mp-data" / "shadow5" / "ledger.json"
+                from wechat_mp_publisher.core.paths import shadow_home
+                ledger_path = shadow_home() / "ledger.json"
                 ledger = json.loads(ledger_path.read_text(encoding="utf8")) if ledger_path.is_file() else {}
             frozen = freeze_from_base(run_dir, freeze_folder, db_file=freeze_db or db_path(), ledger=ledger)
             report["freeze"] = {

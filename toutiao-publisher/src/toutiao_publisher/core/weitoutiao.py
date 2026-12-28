@@ -67,19 +67,13 @@ class WeitoutiaoPublisher:
                 self._shot(page, "not_logged_in")
                 raise RuntimeError("登录失败或超时，无法继续发布。请重试或手动运行：toutiao login")
 
-            safe_goto(page, S.WEITOUTIAO_PUBLISH_URL)
-            page.wait_for_timeout(3000)
+            self._open_publish_page(page, auth)
             self._shot(page, "publish_page")
-            if self._is_login_wall(page):
-                logged_in, _ = auth.ensure_login_on_page(page, timeout_sec=300)
-                if not logged_in or self._is_login_wall(page):
-                    raise RuntimeError("打开微头条发布页时仍未登录，请重试")
-                safe_goto(page, S.WEITOUTIAO_PUBLISH_URL)
-                page.wait_for_timeout(3000)
 
             # 避免「已恢复上次编辑」残留旧正文/旧图（曾导致多发上一篇配图）
             self._prepare_fresh_editor(page)
             self._shot(page, "editor_cleared")
+            self._ensure_editor_ready(page)
 
             self._fill_body(page, text)
             if images:
@@ -156,6 +150,97 @@ class WeitoutiaoPublisher:
         except Exception:
             body = ""
         return any(x in body for x in ("扫码登录", "手机号登录", "验证码登录"))
+
+    def _page_text(self, page: Page) -> str:
+        try:
+            return page.locator("body").inner_text(timeout=2500) or ""
+        except Exception:
+            return ""
+
+    def _is_network_error_page(self, page: Page) -> bool:
+        text = self._page_text(page)
+        return (
+            "网络错误" in text
+            and ("加载页面失败" in text or "重试加载" in text)
+        )
+
+    def _has_editor(self, page: Page) -> bool:
+        try:
+            return bool(
+                page.evaluate(
+                    """() => {
+                      const cands = [
+                        ...document.querySelectorAll('[contenteditable="true"]'),
+                        ...document.querySelectorAll('textarea'),
+                      ];
+                      for (const el of cands) {
+                        const box = el.getBoundingClientRect();
+                        if (box.width >= 80 && box.height >= 40) return true;
+                      }
+                      return false;
+                    }"""
+                )
+            )
+        except Exception:
+            return False
+
+    def _click_retry_load(self, page: Page) -> bool:
+        for label in ("重试加载", "重试", "刷新"):
+            loc = page.locator(f"text={label}")
+            for i in range(min(loc.count(), 4)):
+                try:
+                    if loc.nth(i).is_visible():
+                        loc.nth(i).click(timeout=1500)
+                        return True
+                except Exception:
+                    continue
+        return False
+
+    def _open_publish_page(self, page: Page, auth: ToutiaoPublisher) -> None:
+        """打开微头条发布页；遇网络错误则重试，直到编辑框出现。"""
+        last_err = "微头条发布页未能加载"
+        for attempt in range(1, 6):
+            safe_goto(page, S.WEITOUTIAO_PUBLISH_URL)
+            # 编辑器是前端异步渲染，给足等待；网络错误页则尽快重试
+            ready = False
+            for _ in range(16):
+                page.wait_for_timeout(500)
+                if self._is_login_wall(page):
+                    logged_in, _ = auth.ensure_login_on_page(page, timeout_sec=300)
+                    if not logged_in or self._is_login_wall(page):
+                        raise RuntimeError("打开微头条发布页时仍未登录，请重试")
+                    break
+                if self._has_editor(page):
+                    ready = True
+                    break
+                if self._is_network_error_page(page):
+                    last_err = "微头条发布页网络错误，加载失败"
+                    print(f"微头条发布页网络错误，正在重试（{attempt}/5）…")
+                    self._click_retry_load(page)
+                    page.wait_for_timeout(1500)
+                    if self._has_editor(page):
+                        ready = True
+                    break
+            if ready or self._has_editor(page):
+                return
+            last_err = (
+                "微头条发布页网络错误，加载失败"
+                if self._is_network_error_page(page)
+                else "微头条发布页未出现编辑框"
+            )
+            print(f"{last_err}，重新打开（{attempt}/5）…")
+            page.wait_for_timeout(1200)
+        self._shot(page, "publish_page_fail")
+        raise RuntimeError(
+            f"{last_err}。请检查网络后重试：toutiao wtt publish -y <目录>"
+        )
+
+    def _ensure_editor_ready(self, page: Page) -> None:
+        if self._has_editor(page):
+            return
+        if self._is_network_error_page(page):
+            raise RuntimeError("微头条发布页网络错误，加载失败，未找到编辑框")
+        raise RuntimeError("未找到微头条编辑框")
 
     def _prepare_fresh_editor(self, page: Page) -> None:
         """撤销自动恢复的未保存草稿，并清空正文与已有配图。"""

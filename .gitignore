@@ -65,3 +65,8 @@ dashboard/web/dist/
 *.tsbuildinfo
 
 douyin-publisher/stats/douyin-stats-*.json
+
+# Quark uploader local session and share ledger
+quark-uploader/.local/
+*.dpapi
+tt-check.png

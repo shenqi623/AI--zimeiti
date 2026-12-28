@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import random
 import re
+import shutil
 import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -48,18 +49,49 @@ def _click_text(page, text: str, *, exact: bool = True, timeout_ms: int = 12_000
         return False
 
 
+def _already_on_content_analysis(page) -> bool:
+    try:
+        body = page.inner_text("body") or ""
+    except Exception:
+        return False
+    if "数据趋势" not in body and "流量分析" not in body:
+        return False
+    try:
+        return page.get_by_text("下载数据明细", exact=True).count() > 0
+    except Exception:
+        return False
+
+
 def _goto_content_analysis(page) -> None:
-    # 侧栏：数据分析 → 内容分析
+    # 侧栏：数据分析 → 内容分析。已在内容分析页时不要再点隐藏菜单。
+    if _already_on_content_analysis(page):
+        return
     if not _click_text(page, "数据分析", exact=True):
         # 有的布局已展开
         pass
     time.sleep(0.4)
-    if not _click_text(page, "内容分析", exact=True):
-        # 直接 URL 兜底较难（带 token），再试模糊
-        loc = page.get_by_text("内容分析", exact=False)
-        if loc.count():
-            real_click(page, loc.first)
-    time.sleep(1.5)
+    if _click_text(page, "内容分析", exact=True):
+        time.sleep(1.5)
+        return
+    # 子菜单未展开时，内容分析节点存在但不可见；先展开再点可见项。
+    _click_text(page, "数据分析", exact=True)
+    time.sleep(0.6)
+    if _click_text(page, "内容分析", exact=True):
+        time.sleep(1.5)
+        return
+    loc = page.get_by_text("内容分析", exact=False)
+    for i in range(loc.count()):
+        item = loc.nth(i)
+        try:
+            if item.is_visible():
+                real_click(page, item)
+                time.sleep(1.5)
+                return
+        except Exception:
+            continue
+    if _already_on_content_analysis(page):
+        return
+    raise RuntimeError("无法进入内容分析：侧栏菜单不可见")
 
 
 def _open_traffic_tab(page) -> None:
@@ -101,12 +133,46 @@ def _download_first_visible(page, dest: Path, prefix: str) -> Path:
     return click_and_download(page, target, dest_dir=dest, filename_prefix=prefix)
 
 
+def _visible_picker_months(page) -> list[tuple[int, int]]:
+    months = []
+    panels = page.locator(".weui-desktop-picker__panel_day:visible")
+    for panel in panels.all():
+        header = panel.locator(".weui-desktop-picker__panel__hd").inner_text()
+        nums = re.findall(r"[0-9]+", header)
+        if len(nums) >= 2:
+            months.append((int(nums[0]), int(nums[1])))
+    return months
+
+
+def _shift_picker_month(page, direction: int) -> None:
+    cls = "weui-desktop-btn__icon__left" if direction < 0 else "weui-desktop-btn__icon__right"
+    button = page.locator(f".weui-desktop-picker__panel_day:visible .{cls}").first
+    button.click(timeout=5000)
+    time.sleep(0.35)
+
+
+def _ensure_picker_month(page, year: int, month: int) -> None:
+    for _ in range(24):
+        visible = _visible_picker_months(page)
+        if (year, month) in visible:
+            return
+        if not visible:
+            raise RuntimeError("日期面板未打开")
+        target = (year, month)
+        if target < min(visible):
+            _shift_picker_month(page, -1)
+        else:
+            _shift_picker_month(page, 1)
+    raise RuntimeError(f"无法翻到日期面板 {year}-{month:02d}")
+
+
 def select_trend_range(page, start: str, end: str) -> None:
     """Select an explicit trend date range. Default page export is unsafe for daily activity."""
     control = page.locator(".weui-desktop-picker__input:visible, .weui-desktop-picker__value:visible").first
     control.click(timeout=5000)
     for day in (start, end):
         target = datetime.fromisoformat(day)
+        _ensure_picker_month(page, target.year, target.month)
         panels = page.locator(".weui-desktop-picker__panel_day:visible")
         for panel in panels.all():
             header = panel.locator(".weui-desktop-picker__panel__hd").inner_text()
@@ -806,14 +872,25 @@ def collect_publish_meta(
 
 def downloaded_ids(root, account, day):
     """Only trust downloads with the current account, platform ID and a saved file."""
-    found = set()
-    for path in root.glob("*/articles_manifest.json"):
+    return set(downloaded_files(root, account, day))
+
+
+def downloaded_files(root, account, day):
+    """Map today's platform IDs to the saved article files."""
+    return {mid: item[0] for mid, item in downloaded_records(root, account, day).items()}
+
+
+def downloaded_records(root, account, day):
+    """Map today's platform IDs to the saved file and manifest identity."""
+    found = {}
+    for path in sorted(root.glob("*/articles_manifest.json"), key=lambda p: p.parent.name):
         try:
             entries = json.loads(path.read_text(encoding="utf8"))
             for r in entries:
+                file_path = path.parent / r["file"]
                 if (r.get("account") == account and r.get("day") == day and r.get("msgid")
-                        and (path.parent / r["file"]).is_file()):
-                    found.add(r["msgid"])
+                        and file_path.is_file()):
+                    found[r["msgid"]] = (file_path, r)
         except (ValueError, OSError, KeyError, TypeError):
             continue
     return found
@@ -839,7 +916,9 @@ def scrape_article_details(
     from .analytics.util import now_shanghai
     startup(ACCOUNT)
     day = now_shanghai().date().isoformat()
-    already_today = downloaded_ids(downloads_dir(), ACCOUNT, day)
+    already_records = downloaded_records(downloads_dir(), ACCOUNT, day)
+    already_files = {mid: item[0] for mid, item in already_records.items()}
+    already_today = set(already_files)
     print(f"[articles] since={since} 当日已下载平台ID {len(already_today)}", flush=True)
 
     saved: list[Path] = []
@@ -902,6 +981,7 @@ def scrape_article_details(
                     "msgid": (
                         f"{card.get('appmsgId')}_1" if card.get("appmsgId") else ""
                     ),
+                    "url": card.get("articleUrl") or "",
                 }
             )
 
@@ -913,8 +993,31 @@ def scrape_article_details(
                 meta_acc[-1]["collection_status"] = "非本轮补采对象"
                 continue
             if mid in already_today:
+                reused = already_records.get(mid)
                 meta_acc[-1]["collection_status"] = "今日已下载，未重复采集"
                 print(f"[articles] skip-today {title}", flush=True)
+                if reused is not None:
+                    src_path, rec = reused
+                    target = dest / src_path.name
+                    if target.exists() and target.resolve() != src_path.resolve():
+                        target = dest / f"reuse_{mid}_{src_path.name}"
+                    if src_path.resolve() != target.resolve():
+                        shutil.copy2(src_path, target)
+                    saved.append(target)
+                    manifest.append(
+                        {
+                            "file": target.name,
+                            "account": ACCOUNT,
+                            "msgid": mid,
+                            "day": day,
+                            "publish_time": rec.get("publish_time") or pub_time,
+                            "title": rec.get("title") or title,
+                            "publish_date": rec.get("publish_date") or (pub.isoformat() if pub else (pub_time[:10] if pub_time else "")),
+                            "data_tip": rec.get("data_tip") or str(card.get("dataTip") or ""),
+                            "url": card.get("articleUrl") or rec.get("url") or "",
+                            "reused": True,
+                        }
+                    )
                 continue
 
             data_btn = int(card.get("dataBtn") if card.get("dataBtn") is not None else -1)
@@ -975,6 +1078,7 @@ def scrape_article_details(
                     "title": title,
                     "publish_date": pub.isoformat() if pub else (pub_time[:10] if pub_time else ""),
                     "data_tip": data_tip,
+                    "url": card.get("articleUrl") or "",
                 }
             )
             from publisher_store import atomic_write
@@ -1111,7 +1215,7 @@ def run_stats_scrape(
         dest.mkdir(parents=True, exist_ok=True)
 
         manifest = None
-        if base_inputs is not None or skip_account_download:
+        if base_inputs is not None:
             from wechat_mp_publisher.core.analytics.base_inputs import (
                 load_manifest,
                 materialize_for_scrape,
@@ -1131,6 +1235,8 @@ def run_stats_scrape(
             assessment["base_inputs"] = manifest.get("run_dir")
             assessment["account_trend_purpose"] = "账号日报及渠道历史回填"
             assessment["discovery_trend"] = manifest.get("trend_file")
+        elif skip_account_download:
+            assessment["account_download"] = "skipped"
         elif mode in {"all", "account"}:
             try:
                 path = scrape_account_traffic(active_page, dest=dest, days=days)

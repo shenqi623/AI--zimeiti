@@ -17,7 +17,7 @@ python -m venv .venv
 
 pip install -r requirements.txt
 # 默认使用本机 Google Chrome（browser_channel=chrome）
-# 默认不走代理（no_proxy=true）：清环境变量 + Chrome --no-proxy-server
+# 当前 no_proxy=false：浏览器走系统代理，便于打开创作者中心
 ```
 
 ## 快速开始
@@ -42,7 +42,7 @@ python -m douyin_publisher publish --date 2026-12-21 --posts p1 --dry-run
 # 5. 核对作品管理页
 python -m douyin_publisher verify --date 2026-12-21 --posts p1
 
-# 6. 自动评论（当前 config 默认关闭；可手动）
+# 6. 手动评论（发布后不会自动评论）
 python -m douyin_publisher comment --date 2026-12-21 --posts p1
 python -m douyin_publisher comment --date 2026-12-21 --posts p1 --wait
 python -m douyin_publisher comment --date 2026-12-21 --posts p1 --force
@@ -57,7 +57,7 @@ python -m douyin_publisher stats-schedule status
 python -m douyin_publisher stats-schedule remove
 ```
 
-默认按日期目录下 `p1`…`p5` 五篇处理；缺篇会报错。可用 `--posts p1,p2` 指定子集。
+默认处理当天目录里实际存在的 `pN` 篇目，有几篇发几篇。可用 `--posts p1,p2` 指定子集。
 
 ## 目录说明
 
@@ -78,7 +78,7 @@ python -m douyin_publisher stats-schedule remove
 ## 数据采集体验（方式 B）
 
 1. 需已 `login`；与发布共用登录态，**不要**与 `publish` 同时跑。
-2. 同样遵守 `no_proxy`（含每日计划任务脚本内清代理）。
+2. 网络策略与发布相同，跟随 `config.yaml` 的 `no_proxy`。
 3. 默认每天 **12:10** 自动采集（创作者后台约 12:00 更新数据）。
 4. 产出：`stats/douyin-stats-YYYY-MM-DD.json`，发到 Grok 聊天即可复盘。
 5. 详见 `stats/README.md`。
@@ -89,9 +89,9 @@ python -m douyin_publisher stats-schedule install   # 注册/刷新计划任务
 
 ## 自动评论
 
-`config.yaml` → `auto_comment.enabled` 当前为 **false**（关闭）。
+发布成功后**不会**自动发评论，也**不会**注册 `douyin-comment-*` 计划任务。`config.yaml` 里 `auto_comment.enabled` 与 `register_os_task` 均为 **false**。
 
-若开启：发布成功后会在 `scheduled_at + delay_minutes_after_publish` 发引流评论，并可注册 Windows 一次性任务。评论文案见 `auto_comment.text`。
+需要评论时再手动跑 `comment`。评论文案见 `auto_comment.text`。
 
 ## 内容包格式
 

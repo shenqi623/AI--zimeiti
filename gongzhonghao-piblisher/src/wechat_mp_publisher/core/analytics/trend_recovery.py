@@ -6,13 +6,16 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from wechat_mp_publisher.core.paths import default_data_dir, downloads_dir, shadow_home
+
 from .incremental import match
 from .parsers import parse_tendency_xls
 
 TZ = ZoneInfo("Asia/Shanghai")
-ROOT = Path(__file__).resolve().parents[4] / ".wechat-mp-data"
-STATE_PATH = ROOT / "shadow5" / "trend_state.json"
-DOWNLOADS = ROOT / "downloads"
+
+ROOT = default_data_dir()
+STATE_PATH = shadow_home() / "trend_state.json"
+DOWNLOADS = downloads_dir()
 
 
 def state_path(base: Path | None = None) -> Path:

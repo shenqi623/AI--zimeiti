@@ -1,6 +1,6 @@
 # AI 自媒体发布工具集
 
-本仓库汇总多平台自媒体**自动化发布**工具：抖音 / 今日头条（含百家号）/ 微信公众号，以及已停用的小红书归档。多数基于本机浏览器（Playwright）操作创作者后台；公众号与百家号走官方 API。
+本仓库汇总多平台自媒体**自动化发布**工具：抖音 / 今日头条（含百家号）/ 微信公众号，以及夸克网盘上传工具 `quark-uploader` 和已停用的小红书归档。多数基于本机浏览器（Playwright）操作创作者后台；公众号与百家号走官方 API。
 
 > 远程仓库：[github.com/shenqi623/AI--zimeiti](https://github.com/shenqi623/AI--zimeiti)
 
@@ -66,6 +66,7 @@ python main.py run wechat --help
 | [`xiaohongshu-publisher/`](./xiaohongshu-publisher/) | 小红书（已停用） | — | 命令入口直接拒绝；历史只读 |
 | [`toutiao-publisher/`](./toutiao-publisher/) | 今日头条 + 百家号 | Chrome 后台 + 百家号 API | 长文 / 微头条；满 72h 可发百家号 |
 | [`gongzhonghao-piblisher/`](./gongzhonghao-piblisher/) | 微信公众号 | 官方 API + 后台抓数 | 草稿、作品数据、Sheets、流量主收入 |
+| [`quark-uploader/`](./quark-uploader/) | 夸克网盘 | Chrome 登录 + 网盘接口 | 批量上传素材、生成分享链接、同步表格 |
 | [`自动化测试/`](./自动化测试/) | 辅助脚本 | Playwright | 例如 Outlook 注册辅助等 |
 
 各子项目有独立 `README.md`，安装与命令以子目录文档为准。
@@ -110,6 +111,10 @@ toutiao …（见 toutiao-publisher/README.md）
 
 # 公众号
 wechat-mp doctor|inspect|validate|draft|login|stats-scrape|sync
+
+# 夸克网盘
+python quark-uploader/batch.py --login
+python quark-uploader/batch.py "D:\素材\壁纸批次" --apply --type wallpaper
 ```
 
 小红书命令已停用，运行 `python -m xhs_publisher` 会直接退出。
@@ -136,6 +141,7 @@ content/YYYY-MM-DD/p1/
 
 - `.env`、含真实密钥的本地配置、Google 服务账号 JSON
 - `browser_data/`、`.toutiao-data/`、`.wechat-mp-data/`
+- `quark-uploader/.local/`（夸克登录态、分享链接、提取码）
 - `state/`、`logs/`、`screenshots/`、`reports/`、`.venv/`
 - `data/publisher.db`、`douyin-publisher/stats/douyin-stats-*.json`
 

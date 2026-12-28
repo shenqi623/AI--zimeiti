@@ -799,26 +799,39 @@ def main(argv: list[str] | None = None) -> int:
         disable_system_proxy_env()
     account = getattr(args, "account", None) or cfg.account_alias
 
-    if args.command == "login":
-        return asyncio.run(_async_login(cfg, account))
-    if args.command == "check":
-        return asyncio.run(_async_check(cfg, account))
-    if args.command == "preview":
-        return cmd_preview(args, cfg)
-    if args.command == "stats":
-        cfg.account_alias = account
-        # stats 的 date 可能是 today；锁用解析后的日历日
-        lock_date = _resolve_stats_date(args.date)
-        with exclusive("douyin", lock_date):
-            return asyncio.run(_async_stats(args, cfg))
-    if args.command == "stats-schedule":
-        return cmd_stats_schedule(args, cfg)
+    try:
+        if args.command == "login":
+            return asyncio.run(_async_login(cfg, account))
+        if args.command == "check":
+            return asyncio.run(_async_check(cfg, account))
+        if args.command == "preview":
+            return cmd_preview(args, cfg)
+        if args.command == "stats":
+            cfg.account_alias = account
+            # stats 的 date 可能是 today；锁用解析后的日历日
+            lock_date = _resolve_stats_date(args.date)
+            with exclusive("douyin", lock_date):
+                return asyncio.run(_async_stats(args, cfg))
+        if args.command == "stats-schedule":
+            return cmd_stats_schedule(args, cfg)
 
-    handlers = {"publish": _async_publish, "verify": _async_verify, "comment": _async_comment}
-    if args.command in handlers:
-        cfg.account_alias = account
-        with exclusive("douyin", args.date):
-            return asyncio.run(handlers[args.command](args, cfg))
+        handlers = {"publish": _async_publish, "verify": _async_verify, "comment": _async_comment}
+        if args.command in handlers:
+            cfg.account_alias = account
+            with exclusive("douyin", args.date):
+                return asyncio.run(handlers[args.command](args, cfg))
+    except FileNotFoundError as exc:
+        print(str(exc))
+        return EXIT_VALIDATION
+    except Exception as exc:  # noqa: BLE001
+        text = str(exc)
+        if "ERR_NAME_NOT_RESOLVED" in text or "net::ERR_" in text:
+            print("无法打开抖音创作者中心：浏览器没能解析或连上 creator.douyin.com。")
+            print("这不是内容包问题，今天的篇目也还没有提交。")
+            if cfg.no_proxy:
+                print("当前配置强制浏览器直连、不走代理。若本机 Chrome 直连解析失败，需要先恢复网络或代理后再试。")
+            return EXIT_PUBLISH
+        raise
 
     parser.print_help()
     return EXIT_VALIDATION

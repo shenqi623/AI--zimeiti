@@ -34,7 +34,7 @@ sync_weitoutiao = true
 work_claims = ["个人观点，仅供参考"]
 
 # ---------- 运行行为 ----------
-keep_open = false
+keep_open = true
 # 浏览器代理：direct=强制不走代理（本机出口 IP）；system=跟随系统；或 http://127.0.0.1:7890
 browser_proxy = "direct"
 content_format = "markdown"

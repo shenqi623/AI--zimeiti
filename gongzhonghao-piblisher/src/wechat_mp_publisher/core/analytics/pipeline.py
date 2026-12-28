@@ -781,15 +781,16 @@ def ensure_works_from_publish_meta(*, account: str) -> dict[str, int]:
                     stats["skipped"] += 1
                     continue
                 raise
+            # 空串会被 COALESCE 当成有效值，覆盖已经核验写入的身份字段。
             upsert_mp_work(
                 db,
                 account,
                 work_id=wid,
                 publish_date=pub,
                 title=title,
-                publish_time=pub_time or "",
-                msgid=platform_id,
-                url=meta.get("url") or meta.get("articleUrl") or "",
+                publish_time=pub_time or None,
+                msgid=platform_id or None,
+                url=meta.get("url") or meta.get("articleUrl") or None,
             )
             if created:
                 stats["created"] += 1
@@ -810,7 +811,7 @@ def enrich_works_from_publish_meta(*, account: str) -> dict[str, int]:
     updated["ensured"] = int(ensured.get("created") or 0) + int(ensured.get("updated") or 0)
     with database(account) as db:
         works = db.execute(
-            "SELECT work_id, title, publish_date, publish_time, format, msgid, "
+            "SELECT work_id, title, publish_date, publish_time, format, msgid, url, "
             "image_count, format_source, format_confidence "
             "FROM mp_works WHERE account=?",
             (account,),
@@ -870,7 +871,7 @@ def enrich_works_from_publish_meta(*, account: str) -> dict[str, int]:
                 fields["msgid"] = platform_id
                 updated["msgid"] += 1
             url = meta.get("url") or meta.get("articleUrl")
-            if url:
+            if url and not str(w["url"] or "").strip():
                 fields["url"] = url
             if fields:
                 upsert_mp_work(
@@ -890,7 +891,54 @@ def enrich_works_from_publish_meta(*, account: str) -> dict[str, int]:
                         msgid=platform_id,
                         appmsg_id=meta.get("appmsgId") or meta.get("appmsgid"),
                     )
+        updated["url"] = _sync_empty_urls_from_inventory(db, account)
     return updated
+
+
+def _sync_empty_urls_from_inventory(db, account: str) -> int:
+    """Fill empty URLs from inventory rows already bound by msgid. Never overwrite."""
+    from ..paths import default_data_dir, downloads_dir
+    from ..storage import db_path
+    from .phase6_schema import is_production, production_write_allowed
+
+    if is_production(db_path()) and not production_write_allowed():
+        return 0
+
+    candidates = []
+    runs = default_data_dir() / "runs"
+    if runs.exists():
+        candidates.extend(runs.glob("*/inventory.json"))
+    downloads = downloads_dir()
+    if downloads.exists():
+        candidates.extend(downloads.glob("*/inventory.json"))
+        direct = downloads / "inventory.json"
+        if direct.is_file():
+            candidates.append(direct)
+    if not candidates:
+        return 0
+    latest = max(candidates, key=lambda path: path.stat().st_mtime)
+    try:
+        rows = json.loads(latest.read_text(encoding="utf-8"))
+    except Exception:
+        return 0
+    filled = 0
+    for row in rows if isinstance(rows, list) else []:
+        mid = str(row.get("msgid") or "").strip()
+        url = str(row.get("url") or row.get("articleUrl") or "").strip()
+        if not mid or not url:
+            continue
+        hits = db.execute(
+            "SELECT work_id, publish_date, title, url FROM mp_works WHERE account=? AND msgid=?",
+            (account, mid),
+        ).fetchall()
+        if len(hits) != 1 or str(hits[0]["url"] or "").strip():
+            continue
+        upsert_mp_work(
+            db, account, work_id=hits[0]["work_id"], publish_date=hits[0]["publish_date"],
+            title=hits[0]["title"], url=url, msgid=mid,
+        )
+        filled += 1
+    return filled
 
 
 def verify_sheets(

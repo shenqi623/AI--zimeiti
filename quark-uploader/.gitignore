@@ -1,0 +1,5 @@
+.local/
+
+.quarkclouddrive/
+.env
+__pycache__/

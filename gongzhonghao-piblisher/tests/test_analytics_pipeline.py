@@ -343,3 +343,39 @@ def test_ensure_sameday_msgid_keeps_both_works(isolated_db, tmp_path, monkeypatc
             )
         }
         assert rows == {"2247484449_1": "wx_20261129_01", "2247484427_1": "wx_20261129_02"}
+
+
+def test_ensure_does_not_blank_verified_identity(isolated_db, tmp_path, monkeypatch):
+    downloads = tmp_path / "downloads"
+    downloads.mkdir()
+    (downloads / "publish_meta.json").write_text(
+        json.dumps([
+            {
+                "title": "担心被AI替代的客服，后来去教AI",
+                "publish_date": "2026-11-28",
+                "msgid": "2247484419_1",
+            }
+        ], ensure_ascii=False),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "wechat_mp_publisher.core.analytics.pipeline.downloads_dir",
+        lambda: downloads,
+    )
+    with database() as db:
+        upsert_mp_work(
+            db, ACCOUNT, work_id="wx_20261128_01", publish_date="2026-11-28",
+            title="担心被AI替代的客服，后来去教AI", msgid="2247484419_1",
+            publish_time="2026-11-28 13:18:17",
+            url="https://mp.weixin.qq.com/s/E0pipTHaJ9t74MOBR1Zo5A",
+        )
+        upsert_mp_alias(db, ACCOUNT, alias_kind="msgid", alias_value="2247484419_1", work_id="wx_20261128_01")
+    ensure_works_from_publish_meta(account=ACCOUNT)
+    with database() as db:
+        row = db.execute(
+            "SELECT publish_time, url, msgid FROM mp_works WHERE work_id=?",
+            ("wx_20261128_01",),
+        ).fetchone()
+        assert row["publish_time"] == "2026-11-28 13:18:17"
+        assert row["url"] == "https://mp.weixin.qq.com/s/E0pipTHaJ9t74MOBR1Zo5A"
+        assert row["msgid"] == "2247484419_1"

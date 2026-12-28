@@ -1,0 +1,7 @@
+﻿work_id,类别,排除原因,hold
+wx_20261204_02,隔离排除,历史隔离，hold=ISOLATED_DUP，冻结时 skipped_isolated，不进入可调度集合,ISOLATED_DUP
+wx_20261206_03,隔离排除,历史隔离，hold=ISOLATED，冻结时 skipped_isolated，不进入可调度集合,ISOLATED
+wx_20261208_03,隔离排除,历史隔离，hold=ISOLATED_DUP，冻结时 skipped_isolated，不进入可调度集合,ISOLATED_DUP
+wx_20261210_03,隔离排除,历史隔离，hold=ISOLATED，冻结时 skipped_isolated，不进入可调度集合,ISOLATED
+wx_20261224_02,冻结后进入可调度观察,冻结时 pending_new，观察宇宙计入可调度分母，但目录恢复不得使用冻结后身份,
+wx_20261225_01,正式库多出作品,不属于2026-12-25冻结或观察可调度集合，不进入节省比例分母,

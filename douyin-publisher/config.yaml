@@ -60,10 +60,10 @@ headless: false
 browser_channel: chrome
 # 可选，留空则自动探测；也可写绝对路径
 browser_executable_path: ""
-# 默认不走系统代理：清 HTTP(S)_PROXY 等环境变量，Chrome 加 --no-proxy-server
-no_proxy: true
+# 本机 Chrome 直连无法解析 creator.douyin.com 时，走系统代理 127.0.0.1:7897
+no_proxy: false
 
-# 作品定时上线后自动发一条评论（已关闭）
+# 作品定时上线后自动发一条评论：发布流程不再自动评论，也不注册计划任务
 auto_comment:
   enabled: false
   text: "我每日给大家分享热点信息，大家帮忙点点关注吧。喜欢这篇文章的朋友请点赞和转发，这对于作者是很大的鼓励和帮助！"

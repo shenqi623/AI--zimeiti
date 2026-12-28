@@ -1,0 +1,532 @@
+[
+  {
+    "work_id": "wx_20261213_01",
+    "db": {
+      "msgid": "2247485091_1",
+      "title": "做任何能改变命运的事都要竭尽全力。",
+      "publish_time": "2026-12-13 17:00:45",
+      "url": ""
+    },
+    "aliases": [
+      {
+        "work_id": "wx_20261213_01",
+        "alias_kind": "msgid",
+        "alias_value": "2247485091_1",
+        "updated_at": "2026-12-19T09:12:12+08:00"
+      },
+      {
+        "work_id": "wx_20261213_01",
+        "alias_kind": "title",
+        "alias_value": "做任何能改变命运的事都要竭尽全力。",
+        "updated_at": "2026-12-19T09:12:12+08:00"
+      }
+    ],
+    "inventories": [
+      {
+        "source": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\runs\\20261225_090002\\inventory.json",
+        "hits": 1,
+        "msgid": "2247485091_1",
+        "title": "做任何能改变命运的事都要竭尽全力。",
+        "publish_time": "2026-12-13 17:00:45",
+        "url": "https://mp.weixin.qq.com/s/z8H8a_S4dIqZPaJMPr_aIg"
+      },
+      {
+        "source": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\downloads\\20261225_090210\\inventory.json",
+        "hits": 1,
+        "msgid": "2247485091_1",
+        "title": "做任何能改变命运的事都要竭尽全力。",
+        "publish_time": "2026-12-13 17:00:45",
+        "url": "https://mp.weixin.qq.com/s/z8H8a_S4dIqZPaJMPr_aIg"
+      },
+      {
+        "source": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\shadow5\\2026-12-25\\inventory.json",
+        "hits": 1,
+        "msgid": "2247485091_1",
+        "title": "做任何能改变命运的事都要竭尽全力。",
+        "publish_time": "2026-12-13 17:00:45",
+        "url": "https://mp.weixin.qq.com/s/z8H8a_S4dIqZPaJMPr_aIg"
+      }
+    ],
+    "inventories_agree": true,
+    "sheet": {
+      "title": "做任何能改变命运的事都要竭尽全力。",
+      "publish_time": "2026-12-13 17:00:45",
+      "url": "https://mp.weixin.qq.com/s/rwHH_f9ZBZwo3FFsxCeGzw",
+      "sheet_row": 41
+    },
+    "sheet_url_original_owner": {
+      "msgid": "2247485076_1",
+      "title": "旧充电宝能不能带上飞机？出门前查这三处",
+      "publish_time": "2026-12-13 10:15:51",
+      "url": "https://mp.weixin.qq.com/s/rwHH_f9ZBZwo3FFsxCeGzw"
+    },
+    "planned_url_current_sheet_owners": [
+      "wx_20261213_02"
+    ],
+    "reasons": "表01链接属于其他msgid 2247485076_1；计划URL已被其他表01作品使用:wx_20261213_02",
+    "conclusion": "数据库与后台原始发表记录的msgid、标题、发布时间、原始链接一致；表01链接归属冲突。首批不写入，不覆盖，不自动改绑。",
+    "work": {
+      "work_id": "wx_20261213_01",
+      "msgid": "2247485091_1",
+      "url": "",
+      "title": "做任何能改变命运的事都要竭尽全力。",
+      "publish_date": "2026-12-13",
+      "publish_time": "2026-12-13 17:00:45",
+      "note": null
+    }
+  },
+  {
+    "work_id": "wx_20261213_02",
+    "db": {
+      "msgid": "2247485084_1",
+      "title": "不良嗜好全戒掉的人，为啥更难开心？",
+      "publish_time": "2026-12-13 15:11:28",
+      "url": ""
+    },
+    "aliases": [
+      {
+        "work_id": "wx_20261213_02",
+        "alias_kind": "msgid",
+        "alias_value": "2247485084_1",
+        "updated_at": "2026-12-19T09:12:12+08:00"
+      },
+      {
+        "work_id": "wx_20261213_02",
+        "alias_kind": "title",
+        "alias_value": "不良嗜好全戒掉的人，为啥更难开心？",
+        "updated_at": "2026-12-19T09:12:12+08:00"
+      }
+    ],
+    "inventories": [
+      {
+        "source": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\runs\\20261225_090002\\inventory.json",
+        "hits": 1,
+        "msgid": "2247485084_1",
+        "title": "不良嗜好全戒掉的人，为啥更难开心？",
+        "publish_time": "2026-12-13 15:11:28",
+        "url": "https://mp.weixin.qq.com/s/LJx44TaMvcLgQ7cRDZuWmw"
+      },
+      {
+        "source": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\downloads\\20261225_090210\\inventory.json",
+        "hits": 1,
+        "msgid": "2247485084_1",
+        "title": "不良嗜好全戒掉的人，为啥更难开心？",
+        "publish_time": "2026-12-13 15:11:28",
+        "url": "https://mp.weixin.qq.com/s/LJx44TaMvcLgQ7cRDZuWmw"
+      },
+      {
+        "source": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\shadow5\\2026-12-25\\inventory.json",
+        "hits": 1,
+        "msgid": "2247485084_1",
+        "title": "不良嗜好全戒掉的人，为啥更难开心？",
+        "publish_time": "2026-12-13 15:11:28",
+        "url": "https://mp.weixin.qq.com/s/LJx44TaMvcLgQ7cRDZuWmw"
+      }
+    ],
+    "inventories_agree": true,
+    "sheet": {
+      "title": "不良嗜好全戒掉的人，为啥更难开心？",
+      "publish_time": "2026-12-13 15:11:28",
+      "url": "https://mp.weixin.qq.com/s/z8H8a_S4dIqZPaJMPr_aIg",
+      "sheet_row": 42
+    },
+    "sheet_url_original_owner": {
+      "msgid": "2247485091_1",
+      "title": "做任何能改变命运的事都要竭尽全力。",
+      "publish_time": "2026-12-13 17:00:45",
+      "url": "https://mp.weixin.qq.com/s/z8H8a_S4dIqZPaJMPr_aIg"
+    },
+    "planned_url_current_sheet_owners": [
+      "wx_20261213_03"
+    ],
+    "reasons": "表01链接属于其他msgid 2247485091_1；计划URL已被其他表01作品使用:wx_20261213_03",
+    "conclusion": "数据库与后台原始发表记录的msgid、标题、发布时间、原始链接一致；表01链接归属冲突。首批不写入，不覆盖，不自动改绑。",
+    "work": {
+      "work_id": "wx_20261213_02",
+      "msgid": "2247485084_1",
+      "url": "",
+      "title": "不良嗜好全戒掉的人，为啥更难开心？",
+      "publish_date": "2026-12-13",
+      "publish_time": "2026-12-13 15:11:28",
+      "note": null
+    }
+  },
+  {
+    "work_id": "wx_20261213_03",
+    "db": {
+      "msgid": "2247485076_1",
+      "title": "旧充电宝能不能带上飞机？出门前查这三处",
+      "publish_time": "2026-12-13 10:15:51",
+      "url": ""
+    },
+    "aliases": [
+      {
+        "work_id": "wx_20261213_03",
+        "alias_kind": "msgid",
+        "alias_value": "2247485076_1",
+        "updated_at": "2026-12-19T09:12:12+08:00"
+      },
+      {
+        "work_id": "wx_20261213_03",
+        "alias_kind": "title",
+        "alias_value": "旧充电宝能不能带上飞机？出门前查这三处",
+        "updated_at": "2026-12-19T09:12:12+08:00"
+      }
+    ],
+    "inventories": [
+      {
+        "source": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\runs\\20261225_090002\\inventory.json",
+        "hits": 1,
+        "msgid": "2247485076_1",
+        "title": "旧充电宝能不能带上飞机？出门前查这三处",
+        "publish_time": "2026-12-13 10:15:51",
+        "url": "https://mp.weixin.qq.com/s/rwHH_f9ZBZwo3FFsxCeGzw"
+      },
+      {
+        "source": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\downloads\\20261225_090210\\inventory.json",
+        "hits": 1,
+        "msgid": "2247485076_1",
+        "title": "旧充电宝能不能带上飞机？出门前查这三处",
+        "publish_time": "2026-12-13 10:15:51",
+        "url": "https://mp.weixin.qq.com/s/rwHH_f9ZBZwo3FFsxCeGzw"
+      },
+      {
+        "source": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\shadow5\\2026-12-25\\inventory.json",
+        "hits": 1,
+        "msgid": "2247485076_1",
+        "title": "旧充电宝能不能带上飞机？出门前查这三处",
+        "publish_time": "2026-12-13 10:15:51",
+        "url": "https://mp.weixin.qq.com/s/rwHH_f9ZBZwo3FFsxCeGzw"
+      }
+    ],
+    "inventories_agree": true,
+    "sheet": {
+      "title": "旧充电宝能不能带上飞机？出门前查这三处",
+      "publish_time": "2026-12-13 10:15:51",
+      "url": "https://mp.weixin.qq.com/s/LJx44TaMvcLgQ7cRDZuWmw",
+      "sheet_row": 43
+    },
+    "sheet_url_original_owner": {
+      "msgid": "2247485084_1",
+      "title": "不良嗜好全戒掉的人，为啥更难开心？",
+      "publish_time": "2026-12-13 15:11:28",
+      "url": "https://mp.weixin.qq.com/s/LJx44TaMvcLgQ7cRDZuWmw"
+    },
+    "planned_url_current_sheet_owners": [
+      "wx_20261213_01"
+    ],
+    "reasons": "表01链接属于其他msgid 2247485084_1；计划URL已被其他表01作品使用:wx_20261213_01",
+    "conclusion": "数据库与后台原始发表记录的msgid、标题、发布时间、原始链接一致；表01链接归属冲突。首批不写入，不覆盖，不自动改绑。",
+    "work": {
+      "work_id": "wx_20261213_03",
+      "msgid": "2247485076_1",
+      "url": "",
+      "title": "旧充电宝能不能带上飞机？出门前查这三处",
+      "publish_date": "2026-12-13",
+      "publish_time": "2026-12-13 10:15:51",
+      "note": null
+    }
+  },
+  {
+    "work_id": "wx_20261214_01",
+    "db": {
+      "msgid": "2247485131_1",
+      "title": "机器人都能跑半马了，叠衣服有多难？",
+      "publish_time": "2026-12-14 18:11:06",
+      "url": ""
+    },
+    "aliases": [
+      {
+        "work_id": "wx_20261214_01",
+        "alias_kind": "msgid",
+        "alias_value": "2247485131_1",
+        "updated_at": "2026-12-19T09:12:12+08:00"
+      },
+      {
+        "work_id": "wx_20261214_01",
+        "alias_kind": "title",
+        "alias_value": "机器人都能跑半马了，叠衣服有多难？",
+        "updated_at": "2026-12-18T09:01:34+08:00"
+      }
+    ],
+    "inventories": [
+      {
+        "source": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\runs\\20261225_090002\\inventory.json",
+        "hits": 1,
+        "msgid": "2247485131_1",
+        "title": "机器人都能跑半马了，叠衣服有多难？",
+        "publish_time": "2026-12-14 18:11:06",
+        "url": "https://mp.weixin.qq.com/s/QwIBTErnBm5rQirhLDvPZw"
+      },
+      {
+        "source": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\downloads\\20261225_090210\\inventory.json",
+        "hits": 1,
+        "msgid": "2247485131_1",
+        "title": "机器人都能跑半马了，叠衣服有多难？",
+        "publish_time": "2026-12-14 18:11:06",
+        "url": "https://mp.weixin.qq.com/s/QwIBTErnBm5rQirhLDvPZw"
+      },
+      {
+        "source": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\shadow5\\2026-12-25\\inventory.json",
+        "hits": 1,
+        "msgid": "2247485131_1",
+        "title": "机器人都能跑半马了，叠衣服有多难？",
+        "publish_time": "2026-12-14 18:11:06",
+        "url": "https://mp.weixin.qq.com/s/QwIBTErnBm5rQirhLDvPZw"
+      }
+    ],
+    "inventories_agree": true,
+    "sheet": {
+      "title": "机器人都能跑半马了，叠衣服有多难？",
+      "publish_time": "2026-12-14 18:11:06",
+      "url": "https://mp.weixin.qq.com/s/g3oXRM2sOoVZiFT1iOD4fg",
+      "sheet_row": 44
+    },
+    "sheet_url_original_owner": {
+      "msgid": "2247485123_1",
+      "title": "医保余额能买商保？先查清这四件事",
+      "publish_time": "2026-12-14 16:38:24",
+      "url": "https://mp.weixin.qq.com/s/g3oXRM2sOoVZiFT1iOD4fg"
+    },
+    "planned_url_current_sheet_owners": [
+      "wx_20261214_02"
+    ],
+    "reasons": "表01链接属于其他msgid 2247485123_1；计划URL已被其他表01作品使用:wx_20261214_02",
+    "conclusion": "数据库与后台原始发表记录的msgid、标题、发布时间、原始链接一致；表01链接归属冲突。首批不写入，不覆盖，不自动改绑。",
+    "work": {
+      "work_id": "wx_20261214_01",
+      "msgid": "2247485131_1",
+      "url": "",
+      "title": "机器人都能跑半马了，叠衣服有多难？",
+      "publish_date": "2026-12-14",
+      "publish_time": "2026-12-14 18:11:06",
+      "note": null
+    }
+  },
+  {
+    "work_id": "wx_20261214_02",
+    "db": {
+      "msgid": "2247485123_1",
+      "title": "医保余额能买商保？先查清这四件事",
+      "publish_time": "2026-12-14 16:38:24",
+      "url": ""
+    },
+    "aliases": [
+      {
+        "work_id": "wx_20261214_02",
+        "alias_kind": "msgid",
+        "alias_value": "2247485123_1",
+        "updated_at": "2026-12-19T09:12:12+08:00"
+      },
+      {
+        "work_id": "wx_20261214_02",
+        "alias_kind": "title",
+        "alias_value": "医保余额能买商保？先查清这四件事",
+        "updated_at": "2026-12-18T09:01:34+08:00"
+      }
+    ],
+    "inventories": [
+      {
+        "source": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\runs\\20261225_090002\\inventory.json",
+        "hits": 1,
+        "msgid": "2247485123_1",
+        "title": "医保余额能买商保？先查清这四件事",
+        "publish_time": "2026-12-14 16:38:24",
+        "url": "https://mp.weixin.qq.com/s/g3oXRM2sOoVZiFT1iOD4fg"
+      },
+      {
+        "source": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\downloads\\20261225_090210\\inventory.json",
+        "hits": 1,
+        "msgid": "2247485123_1",
+        "title": "医保余额能买商保？先查清这四件事",
+        "publish_time": "2026-12-14 16:38:24",
+        "url": "https://mp.weixin.qq.com/s/g3oXRM2sOoVZiFT1iOD4fg"
+      },
+      {
+        "source": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\shadow5\\2026-12-25\\inventory.json",
+        "hits": 1,
+        "msgid": "2247485123_1",
+        "title": "医保余额能买商保？先查清这四件事",
+        "publish_time": "2026-12-14 16:38:24",
+        "url": "https://mp.weixin.qq.com/s/g3oXRM2sOoVZiFT1iOD4fg"
+      }
+    ],
+    "inventories_agree": true,
+    "sheet": {
+      "title": "医保余额能买商保？先查清这四件事",
+      "publish_time": "2026-12-14 16:38:24",
+      "url": "https://mp.weixin.qq.com/s/QwIBTErnBm5rQirhLDvPZw",
+      "sheet_row": 45
+    },
+    "sheet_url_original_owner": {
+      "msgid": "2247485131_1",
+      "title": "机器人都能跑半马了，叠衣服有多难？",
+      "publish_time": "2026-12-14 18:11:06",
+      "url": "https://mp.weixin.qq.com/s/QwIBTErnBm5rQirhLDvPZw"
+    },
+    "planned_url_current_sheet_owners": [
+      "wx_20261214_01"
+    ],
+    "reasons": "表01链接属于其他msgid 2247485131_1；计划URL已被其他表01作品使用:wx_20261214_01",
+    "conclusion": "数据库与后台原始发表记录的msgid、标题、发布时间、原始链接一致；表01链接归属冲突。首批不写入，不覆盖，不自动改绑。",
+    "work": {
+      "work_id": "wx_20261214_02",
+      "msgid": "2247485123_1",
+      "url": "",
+      "title": "医保余额能买商保？先查清这四件事",
+      "publish_date": "2026-12-14",
+      "publish_time": "2026-12-14 16:38:24",
+      "note": null
+    }
+  },
+  {
+    "work_id": "wx_20261218_01",
+    "db": {
+      "msgid": "2247485298_1",
+      "title": "古有曹操望梅止渴，今有南京望煤御寒",
+      "publish_time": "2026-12-18 18:36:59",
+      "url": ""
+    },
+    "aliases": [
+      {
+        "work_id": "wx_20261218_01",
+        "alias_kind": "msgid",
+        "alias_value": "2247485298_1",
+        "updated_at": "2026-12-19T09:12:17+08:00"
+      },
+      {
+        "work_id": "wx_20261218_01",
+        "alias_kind": "title",
+        "alias_value": "古有曹操望梅止渴，今有南京望煤御寒",
+        "updated_at": "2026-12-19T09:12:17+08:00"
+      }
+    ],
+    "inventories": [
+      {
+        "source": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\runs\\20261225_090002\\inventory.json",
+        "hits": 1,
+        "msgid": "2247485298_1",
+        "title": "古有曹操望梅止渴，今有南京望煤御寒",
+        "publish_time": "2026-12-18 18:36:59",
+        "url": "https://mp.weixin.qq.com/s/Q0odjolWZzlFzV00SFnlag"
+      },
+      {
+        "source": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\downloads\\20261225_090210\\inventory.json",
+        "hits": 1,
+        "msgid": "2247485298_1",
+        "title": "古有曹操望梅止渴，今有南京望煤御寒",
+        "publish_time": "2026-12-18 18:36:59",
+        "url": "https://mp.weixin.qq.com/s/Q0odjolWZzlFzV00SFnlag"
+      },
+      {
+        "source": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\shadow5\\2026-12-25\\inventory.json",
+        "hits": 1,
+        "msgid": "2247485298_1",
+        "title": "古有曹操望梅止渴，今有南京望煤御寒",
+        "publish_time": "2026-12-18 18:36:59",
+        "url": "https://mp.weixin.qq.com/s/Q0odjolWZzlFzV00SFnlag"
+      }
+    ],
+    "inventories_agree": true,
+    "sheet": {
+      "title": "古有曹操望梅止渴，今有南京望煤御寒",
+      "publish_time": "2026-12-18 18:36:59",
+      "url": "https://mp.weixin.qq.com/s/YGjJXTSkehZWPafpWy5yqw",
+      "sheet_row": 74
+    },
+    "sheet_url_original_owner": {
+      "msgid": "2247485272_1",
+      "title": "立春、除夕、春节连三天，哪天开始放假？",
+      "publish_time": "2026-12-18 10:40:45",
+      "url": "https://mp.weixin.qq.com/s/YGjJXTSkehZWPafpWy5yqw"
+    },
+    "planned_url_current_sheet_owners": [],
+    "reasons": "表01链接属于其他msgid 2247485272_1",
+    "conclusion": "数据库与后台原始发表记录的msgid、标题、发布时间、原始链接一致；表01链接归属冲突。首批不写入，不覆盖，不自动改绑。",
+    "work": {
+      "work_id": "wx_20261218_01",
+      "msgid": "2247485298_1",
+      "url": "",
+      "title": "古有曹操望梅止渴，今有南京望煤御寒",
+      "publish_date": "2026-12-18",
+      "publish_time": "2026-12-18 18:36:59",
+      "note": null
+    }
+  },
+  {
+    "work_id": "wx_20261218_05",
+    "db": {
+      "msgid": "2247485272_1",
+      "title": "立春、除夕、春节连三天，哪天开始放假？",
+      "publish_time": "2026-12-18 10:40:45",
+      "url": ""
+    },
+    "aliases": [
+      {
+        "work_id": "wx_20261218_05",
+        "alias_kind": "msgid",
+        "alias_value": "2247485272_1",
+        "updated_at": "2026-12-19T09:12:17+08:00"
+      },
+      {
+        "work_id": "wx_20261218_05",
+        "alias_kind": "title",
+        "alias_value": "立春、除夕、春节连三天，哪天开始放假？",
+        "updated_at": "2026-12-19T09:12:17+08:00"
+      }
+    ],
+    "inventories": [
+      {
+        "source": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\runs\\20261225_090002\\inventory.json",
+        "hits": 1,
+        "msgid": "2247485272_1",
+        "title": "立春、除夕、春节连三天，哪天开始放假？",
+        "publish_time": "2026-12-18 10:40:45",
+        "url": "https://mp.weixin.qq.com/s/YGjJXTSkehZWPafpWy5yqw"
+      },
+      {
+        "source": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\downloads\\20261225_090210\\inventory.json",
+        "hits": 1,
+        "msgid": "2247485272_1",
+        "title": "立春、除夕、春节连三天，哪天开始放假？",
+        "publish_time": "2026-12-18 10:40:45",
+        "url": "https://mp.weixin.qq.com/s/YGjJXTSkehZWPafpWy5yqw"
+      },
+      {
+        "source": "D:\\Project\\python\\gongzhonghao-piblisher\\.wechat-mp-data\\shadow5\\2026-12-25\\inventory.json",
+        "hits": 1,
+        "msgid": "2247485272_1",
+        "title": "立春、除夕、春节连三天，哪天开始放假？",
+        "publish_time": "2026-12-18 10:40:45",
+        "url": "https://mp.weixin.qq.com/s/YGjJXTSkehZWPafpWy5yqw"
+      }
+    ],
+    "inventories_agree": true,
+    "sheet": {
+      "title": "立春、除夕、春节连三天，哪天开始放假？",
+      "publish_time": "2026-12-18 10:40:45",
+      "url": "",
+      "sheet_row": 78
+    },
+    "sheet_url_original_owner": {
+      "msgid": "",
+      "title": "",
+      "publish_time": "",
+      "url": ""
+    },
+    "planned_url_current_sheet_owners": [
+      "wx_20261218_01"
+    ],
+    "reasons": "计划URL已被其他表01作品使用:wx_20261218_01",
+    "conclusion": "数据库与后台原始发表记录的msgid、标题、发布时间、原始链接一致；表01链接归属冲突。首批不写入，不覆盖，不自动改绑。",
+    "work": {
+      "work_id": "wx_20261218_05",
+      "msgid": "2247485272_1",
+      "url": "",
+      "title": "立春、除夕、春节连三天，哪天开始放假？",
+      "publish_date": "2026-12-18",
+      "publish_time": "2026-12-18 10:40:45",
+      "note": null
+    }
+  }
+]

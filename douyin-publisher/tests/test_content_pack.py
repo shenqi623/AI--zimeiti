@@ -7,7 +7,7 @@ import pytest
 from PIL import Image
 
 from douyin_publisher.config import AppConfig
-from douyin_publisher.content_pack import load_content_pack, validate_content_pack
+from douyin_publisher.content_pack import load_content_pack, load_day_packs, validate_content_pack
 
 
 def _write_pack(dir_path: Path, *, title="短标题", body=None, tags=None, images=1, manifest_extra=None):
@@ -106,6 +106,26 @@ def test_ai_must_be_enabled(tmp_path: Path, cfg: AppConfig):
     pack = load_content_pack(pack_dir, cfg)
     assert not pack.ok
     assert any(c.name == "ai_declaration" for c in pack.errors)
+
+
+def test_load_day_packs_uses_existing_posts_only(tmp_path: Path, cfg: AppConfig):
+    day = tmp_path / "2026-12-26"
+    _write_pack(day / "p1")
+    _write_pack(day / "p3")
+    _write_pack(day / "p2")
+    packs = load_day_packs(tmp_path, "2026-12-26", cfg)
+    assert [p.post_id for p in packs] == ["p1", "p2", "p3"]
+
+
+def test_load_day_packs_explicit_missing_still_errors(tmp_path: Path, cfg: AppConfig):
+    day = tmp_path / "2026-12-26"
+    _write_pack(day / "p1")
+    try:
+        load_day_packs(tmp_path, "2026-12-26", cfg, posts=["p1", "p4"])
+    except FileNotFoundError as exc:
+        assert "p4" in str(exc)
+    else:
+        raise AssertionError("指定不存在的篇目应报错")
 
 
 @pytest.fixture

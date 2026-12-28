@@ -10,7 +10,7 @@ from douyin_publisher.commenter import (
     compute_comment_at,
     schedule_comment_fields,
 )
-from douyin_publisher.config import AppConfig
+from douyin_publisher.config import DEFAULT_CONFIG_PATH, AppConfig, load_config
 from douyin_publisher.schedule import TZ_SHANGHAI
 from douyin_publisher.state import PostState
 
@@ -35,6 +35,18 @@ def test_schedule_comment_disabled():
     st = PostState(post_id="p1")
     schedule_comment_fields(st, datetime(2026, 12, 13, 9, 0, tzinfo=TZ_SHANGHAI), cfg)
     assert st.comment_status == "skipped"
+
+
+def test_auto_comment_defaults_off():
+    cfg = AppConfig()
+    assert cfg.auto_comment_enabled is False
+    assert cfg.auto_comment_register_os_task is False
+
+
+def test_project_config_keeps_auto_comment_off():
+    cfg = load_config(DEFAULT_CONFIG_PATH)
+    assert cfg.auto_comment_enabled is False
+    assert cfg.auto_comment_register_os_task is False
 
 
 def test_schedule_does_not_reset_failed():

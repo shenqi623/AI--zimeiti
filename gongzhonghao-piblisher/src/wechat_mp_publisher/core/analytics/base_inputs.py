@@ -53,7 +53,9 @@ def date_windows(*, today: date | None = None, article_days: int = 7,
 
 
 def runs_root() -> Path:
-    path = default_data_dir() / "runs"
+    from wechat_mp_publisher.core.paths import runtime_dir
+
+    path = runtime_dir() / "runs"
     path.mkdir(parents=True, exist_ok=True)
     return path
 

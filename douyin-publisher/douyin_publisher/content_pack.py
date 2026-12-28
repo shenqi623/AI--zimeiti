@@ -18,6 +18,7 @@ from douyin_publisher.config import AppConfig
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"}
 TAG_LINE_RE = re.compile(r"(?:^|\s)#([^\s#]+)")
 HASHTAG_RE = re.compile(r"#")
+POST_DIR_RE = re.compile(r"^p(\d+)$")
 
 
 @dataclass
@@ -315,6 +316,19 @@ def prepare_upload_paths(images: list[Path]) -> tuple[list[Path], Path | None]:
     return copied, tmp
 
 
+def discover_day_posts(day_dir: Path) -> list[str]:
+    """日期目录下实际存在的 pN 篇目，按编号排序。"""
+    found: list[tuple[int, str]] = []
+    for child in day_dir.iterdir():
+        if not child.is_dir():
+            continue
+        match = POST_DIR_RE.match(child.name)
+        if match:
+            found.append((int(match.group(1)), child.name))
+    found.sort()
+    return [name for _, name in found]
+
+
 def load_day_packs(
     content_root: Path,
     content_date: str,
@@ -325,7 +339,7 @@ def load_day_packs(
     if not day_dir.is_dir():
         raise FileNotFoundError(f"日期目录不存在: {day_dir}")
 
-    wanted = posts or [f"p{i}" for i in range(1, 6)]
+    wanted = posts if posts is not None else discover_day_posts(day_dir)
     packs: list[ContentPack] = []
     missing: list[str] = []
     for post_id in wanted:
@@ -335,9 +349,7 @@ def load_day_packs(
             continue
         packs.append(load_content_pack(pack_dir, cfg, content_date=content_date))
 
-    if missing and posts is None:
-        raise FileNotFoundError(f"{content_date} 缺少篇目: {', '.join(missing)}")
-    if missing and posts is not None:
+    if missing:
         raise FileNotFoundError(f"指定篇目不存在: {', '.join(missing)}")
     if not packs:
         raise FileNotFoundError(f"{content_date} 下没有可处理的内容包")

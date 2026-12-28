@@ -18,7 +18,7 @@ New-Item -ItemType Directory -Force -Path $SrcDest | Out-Null
 Copy-Item -Recurse -Force (Join-Path $ProjectRoot "src\wechat_mp_publisher") (Join-Path $SrcDest "wechat_mp_publisher")
 $scriptsDest = Join-Path $ReleaseRoot "scripts"
 New-Item -ItemType Directory -Force -Path $scriptsDest | Out-Null
-foreach ($name in @("daily_scrape_sync.ps1", "revenue_daily.ps1", "waiting_retry.ps1", "prod_pinned_daily.ps1", "prod_rollback_pin.ps1")) {
+foreach ($name in @("daily_scrape_sync.ps1", "revenue_daily.ps1", "waiting_retry.ps1", "prod_pinned_daily.ps1", "prod_rollback_pin.ps1", "register_phase7_tasks.ps1")) {
     $src = Join-Path $ProjectRoot "scripts\$name"
     if (Test-Path $src) { Copy-Item -Force $src $scriptsDest }
 }
